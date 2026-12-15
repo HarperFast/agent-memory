@@ -95,7 +95,8 @@ const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===
 const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
 const delegating=(r)=>typeof r?.id==="string" && r.id.startsWith("user:") && r.actsFor!=null && (r.id==="user:"+name || r.actsFor===name);
 process.exit(rows.some(delegating) ? 1 : 0);' || {
-    echo "$NO_DELEGATION; $USERNAME acts for someone or someone acts for it: remove that actsFor first" >&2; exit 1; }
+    if [ "$MODE" = --rotate ]; then FIX="remove that actsFor first"; else FIX="pick a name never used before"; fi
+    echo "$NO_DELEGATION; $USERNAME acts for someone or someone acts for it: $FIX" >&2; exit 1; }
   # A new curator holds only role:curator: a leftover user row would add its grants to the fleet credential.
   [ "$MODE" = --rotate ] || printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
 const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));

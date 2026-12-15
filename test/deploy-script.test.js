@@ -266,14 +266,14 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		]) {
 			const created = provision(['curator-bot', 'curator', 'none'], grants);
 			assert.equal(created.status, 1, JSON.stringify(grants));
-			assert.match(created.stderr, /never takes part in delegation/);
+			assert.match(created.stderr, /never takes part in delegation.*pick a name never used before/);
 			assert.deepEqual(
 				created.operations.map((op) => op.operation),
 				['search_by_value'],
 			);
 			const rotated = provision(['curator-bot', 'curator', 'none', '--rotate'], grants);
 			assert.equal(rotated.status, 1, JSON.stringify(grants));
-			assert.match(rotated.stderr, /never takes part in delegation/);
+			assert.match(rotated.stderr, /never takes part in delegation.*remove that actsFor first/);
 			assert.deepEqual(
 				rotated.operations.map((op) => op.operation),
 				['list_users', 'search_by_value'],
