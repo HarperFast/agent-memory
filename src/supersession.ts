@@ -1,7 +1,7 @@
 import { logger, models } from 'harper';
 import { memoryError, notFound } from './errors.ts';
 import { isMemoryId, memoryTable, STATUS_ACTIVE, STATUS_WITHDRAWN } from './lifecycle.ts';
-import { actsAsOwner, anyOf, canRead, readableConditions, type Principal } from './scopes.ts';
+import { actsAsOwner, anyOf, canRead, curates, readableConditions, type Principal } from './scopes.ts';
 import { DEFAULT_EMBEDDING_MODEL, getSettings } from './settings.ts';
 import {
 	assertReadable,
@@ -144,12 +144,13 @@ export async function findCandidates(
 /**
  * The older memories a write of this memory would propose, for a backfill of links between existing memories:
  * the write-time rules (threshold, a shared scope label, readable by the caller) restricted to memories created
- * before it. Neither judges nor applies; `supersession.mode` governs writes only.
+ * before it. Neither judges nor applies; `supersession.mode` governs writes only. Its owner, a delegate, a curator
+ * or super_user may ask.
  */
 export async function memoryCandidates(id: string, principal: Principal, context: object): Promise<Candidate[]> {
 	const record = isMemoryId(id) ? await memoryTable().get(id, context) : undefined;
 	if (!record) throw notFound();
-	if (!actsAsOwner(record, principal) && !principal.superUser) {
+	if (!actsAsOwner(record, principal) && !principal.superUser && !curates(record, principal)) {
 		if (!canRead(record, principal)) throw notFound();
 		throw memoryError('Only the owner can list candidates for this memory', 403, 'not_memory_owner');
 	}

@@ -62,7 +62,7 @@ describe('engineering self-serve provisioning wiring', () => {
 		assert.doesNotMatch(schema, /@export/);
 	});
 
-	it('defines eng-public as global-only and gives the provisioner no grants', () => {
+	it('defines eng-public as global-only, the curator as global-only with curate, and gives the provisioner no grants', () => {
 		const operations = JSON.parse(readFileSync(new URL('../deploy/engineering/roles.json', import.meta.url), 'utf8'));
 		const roles = operations.filter((op) => op.operation === 'add_role');
 		assert.deepEqual(
@@ -70,9 +70,13 @@ describe('engineering self-serve provisioning wiring', () => {
 			[
 				['eng-public', { super_user: false }],
 				['provisioner', { super_user: false }],
+				['curator', { super_user: false }],
 			],
 		);
 		const grants = operations.filter((op) => op.table === 'ScopeGrant').flatMap((op) => op.records);
-		assert.deepEqual(grants, [{ id: 'role:eng-public', read: ['global'], write: ['global'] }]);
+		assert.deepEqual(grants, [
+			{ id: 'role:eng-public', read: ['global'], write: ['global'] },
+			{ id: 'role:curator', read: ['global'], write: ['global'], curate: ['global'] },
+		]);
 	});
 });

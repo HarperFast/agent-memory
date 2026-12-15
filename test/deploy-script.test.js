@@ -143,6 +143,7 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 	const users = JSON.stringify([
 		{ username: 'kris@example.com', role: { role: 'eng' } },
 		{ username: 'pat@example.com', role: { role: 'eng-public' } },
+		{ username: 'curator-bot', role: { role: 'curator' } },
 	]);
 	function provision(args) {
 		const work = mkdtempSync(join(tmpdir(), 'provision-run-'));
@@ -160,8 +161,8 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		return { ...result, operations };
 	}
 
-	it('accepts eng-public and provisioner, and still refuses other roles', () => {
-		for (const role of ['eng-public', 'provisioner']) {
+	it('accepts eng-public, provisioner and curator, and still refuses other roles', () => {
+		for (const role of ['eng-public', 'provisioner', 'curator']) {
 			const result = provision(['someone@example.com', role, 'none']);
 			assert.equal(result.status, 0, result.stderr);
 			assert.equal(result.operations[0].operation, 'add_user');
@@ -238,6 +239,19 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		const missing = provision(['agent-x', 'eng-agents', 'none', '--acts-for', 'nobody@example.com']);
 		assert.equal(missing.status, 1);
 		assert.match(missing.stderr, /does not exist/);
+	});
+
+	it('never puts a curator in a delegation, on either side', () => {
+		const curatorDelegate = provision(['curator-2', 'curator', 'none', '--acts-for', 'pat@example.com']);
+		assert.equal(curatorDelegate.status, 2);
+		assert.match(curatorDelegate.stderr, /never takes part in delegation/);
+		assert.deepEqual(curatorDelegate.operations, []);
+		for (const role of ['eng-public', 'dispatch-worker', 'curator']) {
+			const result = provision([`agent-${role}`, role, 'none', '--acts-for', 'curator-bot']);
+			assert.notEqual(result.status, 0, role);
+			assert.match(result.stderr, /never takes part in delegation/);
+			assert.ok(!result.operations.some((op) => op.operation === 'add_user'), role);
+		}
 	});
 
 	it('sets actsFor within one clearance, as before', () => {

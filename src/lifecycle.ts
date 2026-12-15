@@ -9,6 +9,7 @@ import {
 	canRead,
 	canWrite,
 	createScopesAndOwner,
+	curates,
 	GLOBAL_SCOPE,
 	isCustomerScope,
 	isSuperset,
@@ -37,7 +38,7 @@ export interface EvidenceItem {
 const TAGS_MAX_ITEMS = 20;
 const TAG_MAX_CHARS = 64;
 export const WITHDRAW_REASON_MAX_CHARS = 500;
-const SUPERSEDES_MAX_ITEMS = 10;
+export const SUPERSEDES_MAX_ITEMS = 10;
 // Bounds the rows a withdrawal locks and re-derives.
 export const SUPERSEDES_STORED_MAX_ITEMS = 100;
 export const BOOTSTRAP_PINNED_LIMIT = 50;
@@ -91,6 +92,15 @@ function matchesIfMatch(header: string, revision: number): boolean {
 		.split(',')
 		.map((part) => part.trim())
 		.some((part) => part === '*' || part === expected);
+}
+
+/** A curator acts on the revision it reviewed: one quoted revision, never `*` or a list. */
+function namesOneRevision(header: string | undefined): boolean {
+	return header !== undefined && /^"[1-9][0-9]*"$/.test(header);
+}
+
+function curatorRevisionRequired(): MemoryError {
+	return memoryError('A curator must send If-Match with the revision it reviewed', 428, 'if_match_required');
 }
 
 function matchesIfNoneMatch(header: string, revision: number): boolean {
@@ -593,6 +603,17 @@ function isReviewRescope(existing: any, payload: Record<string, any>, principal:
  */
 function mayReviewWithdraw(existing: any, principal: Principal): boolean {
 	return Boolean(existing.contentFlag) && reviewsCustomerContent(principal) && canRead(existing, principal);
+}
+
+/** `curator` when the curate grant is the caller's only authority, so its extra conditions apply. */
+function withdrawAuthority(existing: any, principal: Principal): 'owner' | 'curator' | undefined {
+	if (actsAsOwner(existing, principal) || principal.superUser || mayReviewWithdraw(existing, principal)) return 'owner';
+	return curates(existing, principal) ? 'curator' : undefined;
+}
+
+function editAuthority(existing: any, principal: Principal): 'owner' | 'curator' | undefined {
+	if (actsAsOwner(existing, principal) || principal.superUser) return 'owner';
+	return curates(existing, principal) ? 'curator' : undefined;
 }
 
 function plannedScopes(payload: Record<string, any>, principal: Principal, existing?: any): string[] | undefined {
@@ -1202,10 +1223,17 @@ export function compareNewest(a: { id: string; createdAt: unknown }, b: { id: st
 /**
  * Withdrawing W: each memory W superseded stays superseded while another non-withdrawn memory supersedes it, and
  * returns to active otherwise. Runs before W is patched, with the targets already locked by the caller; every
- * create that supersedes them takes the same locks. Returns the ids it changed.
+ * create that supersedes them takes the same locks. Returns the ids it changed. `mayChange` refuses the whole
+ * withdrawal, before any write, when a target it would change is outside the caller's authority.
  */
-async function reconcileSuperseded(Memory: any, withdrawn: any, context: object, now: Date): Promise<string[]> {
-	const changed: string[] = [];
+async function reconcileSuperseded(
+	Memory: any,
+	withdrawn: any,
+	context: object,
+	now: Date,
+	mayChange?: (target: any) => boolean,
+): Promise<string[]> {
+	const changes: Array<{ targetId: string; target: any; next: Record<string, unknown> }> = [];
 	for (const targetId of withdrawn.supersedes ?? []) {
 		const target = await Memory.get(targetId, context);
 		if (target?.status !== STATUS_SUPERSEDED) continue;
@@ -1214,6 +1242,17 @@ async function reconcileSuperseded(Memory: any, withdrawn: any, context: object,
 			? { status: STATUS_SUPERSEDED, supersededBy: newest.id, lastEventKind: 'superseded' }
 			: { status: STATUS_ACTIVE, supersededBy: null, lastEventKind: 'restored' };
 		if (next.status === target.status && next.supersededBy === target.supersededBy) continue;
+		if (mayChange && !mayChange(target)) {
+			throw memoryError(
+				'Withdrawing this memory would change memories that your curate grant does not cover',
+				403,
+				'curate_scope_exceeded',
+			);
+		}
+		changes.push({ targetId, target, next });
+	}
+	const changed: string[] = [];
+	for (const { targetId, target, next } of changes) {
 		// A memory restored to active that also cited the withdrawn memory gets its review flag in the same patch
 		// so its single transition event remains `restored`.
 		const flagPatch =
@@ -1247,12 +1286,13 @@ export async function withdrawMemory(
 	// flags the memories citing it, so a pre-transaction read plans the lock set. Only a withdrawal the caller may
 	// make reaches the dependent fan-out, so a refused request never locks the citation graph.
 	const planned = await Memory.get(id, requestContext);
+	const plannedAuthority = planned && withdrawAuthority(planned, principal);
 	const mayWithdraw =
-		planned &&
+		plannedAuthority &&
 		ifMatch !== undefined &&
 		matchesIfMatch(ifMatch, planned.revision) &&
 		planned.status !== STATUS_WITHDRAWN &&
-		(actsAsOwner(planned, principal) || principal.superUser || mayReviewWithdraw(planned, principal));
+		(plannedAuthority !== 'curator' || (reason !== undefined && namesOneRevision(ifMatch)));
 	const plan = mayWithdraw
 		? [id, ...(planned.supersedes ?? []), ...(await activeDependentIds(Memory, [id], requestContext))]
 		: [id];
@@ -1263,14 +1303,21 @@ export async function withdrawMemory(
 		async (txn, locks) => {
 			const existing = await Memory.get(id, txn);
 			if (!existing) throw notFound();
+			const authority = withdrawAuthority(existing, principal);
 			// A caller that cannot read the memory gets the same 404 as a missing one, so a write attempt does not
 			// confirm another principal's memory exists. One that can read it gets an informative 403.
-			if (!actsAsOwner(existing, principal) && !principal.superUser && !mayReviewWithdraw(existing, principal)) {
+			if (!authority) {
 				if (!canRead(existing, principal)) throw notFound();
 				throw memoryError('Only the owner can modify this memory', 403, 'not_memory_owner');
 			}
 			if (ifMatch === undefined) {
 				throw memoryError('If-Match header is required to withdraw a memory', 428, 'if_match_required');
+			}
+			if (authority === 'curator') {
+				if (!namesOneRevision(ifMatch)) throw curatorRevisionRequired();
+				if (reason === undefined) {
+					throw badRequest('A curator must give a reason to withdraw a memory', 'reason_required');
+				}
 			}
 			if (existing.status === STATUS_WITHDRAWN) {
 				throw memoryError('Memory has been withdrawn', 409, 'memory_withdrawn');
@@ -1280,7 +1327,13 @@ export async function withdrawMemory(
 			locks.require([...(existing.supersedes ?? []), ...citers]);
 
 			const now = new Date();
-			const restored = await reconcileSuperseded(Memory, existing, txn, now);
+			const restored = await reconcileSuperseded(
+				Memory,
+				existing,
+				txn,
+				now,
+				authority === 'curator' ? (target) => curates(target, principal) : undefined,
+			);
 			// Withdrawal is exempt from assertWritable — locking an owner out of retracting would be worse.
 			// patch, not put: a put would echo @updatedTime back as a caller-supplied value.
 			await Memory.patch(
@@ -1363,11 +1416,12 @@ export async function linkSupersedes(id: unknown, input: unknown, principal: Pri
 	const planned = await Memory.get(id, requestContext);
 	const plan = [id];
 	const plannedNewIds = ids.filter((targetId) => !(planned?.supersedes ?? []).includes(targetId));
+	const plannedAuthority = planned && editAuthority(planned, principal);
 	if (
-		planned &&
+		plannedAuthority &&
 		plannedNewIds.length > 0 &&
 		planned.status !== STATUS_WITHDRAWN &&
-		(actsAsOwner(planned, principal) || principal.superUser) &&
+		(plannedAuthority !== 'curator' || (namesOneRevision(ifMatch) && revisions !== undefined)) &&
 		canWrite(planned.scopes ?? [], principal) &&
 		ifMatch !== undefined &&
 		matchesIfMatch(ifMatch, planned.revision) &&
@@ -1393,12 +1447,23 @@ export async function linkSupersedes(id: unknown, input: unknown, principal: Pri
 		async (txn, locks) => {
 			const existing = await Memory.get(id, txn);
 			if (!existing) throw notFound();
-			if (!actsAsOwner(existing, principal) && !principal.superUser) {
+			const authority = editAuthority(existing, principal);
+			if (!authority) {
 				if (!canRead(existing, principal)) throw notFound();
 				throw memoryError('Only the owner can modify this memory', 403, 'not_memory_owner');
 			}
 			if (ifMatch === undefined) {
 				throw memoryError('If-Match header is required to change what a memory supersedes', 428, 'if_match_required');
+			}
+			if (authority === 'curator') {
+				if (!namesOneRevision(ifMatch)) throw curatorRevisionRequired();
+				if (revisions === undefined) {
+					throw memoryError(
+						'A curator must send revisions naming the revision of every memory it links',
+						428,
+						'revisions_required',
+					);
+				}
 			}
 			if (existing.status === STATUS_WITHDRAWN) throw memoryError('Memory has been withdrawn', 409, 'memory_withdrawn');
 			if (!matchesIfMatch(ifMatch, existing.revision)) throw staleWrite(ifMatch, existing.revision);
@@ -1483,10 +1548,12 @@ export async function confirmMemory(
 	return withLockPlan(requestContext, [id], async (txn) => {
 		const existing = await Memory.get(id, txn);
 		if (!existing) throw notFound();
-		if (!actsAsOwner(existing, principal) && !principal.superUser) {
+		const authority = editAuthority(existing, principal);
+		if (!authority) {
 			if (!canRead(existing, principal)) throw notFound();
 			throw memoryError('Only the owner can modify this memory', 403, 'not_memory_owner');
 		}
+		if (authority === 'curator' && !namesOneRevision(ifMatch)) throw curatorRevisionRequired();
 		if (existing.status === STATUS_WITHDRAWN) throw memoryError('Memory has been withdrawn', 409, 'memory_withdrawn');
 		if (existing.status === STATUS_SUPERSEDED) {
 			throw memoryError('Memory has been superseded', 409, 'memory_superseded');
@@ -1494,10 +1561,15 @@ export async function confirmMemory(
 		if (ifMatch !== undefined && !matchesIfMatch(ifMatch, existing.revision)) {
 			throw staleWrite(ifMatch, existing.revision);
 		}
+		// A curator clears only a review flag it can see: one whose source it cannot read stays for those who can.
+		const clearsReview =
+			authority === 'owner' ||
+			!existing.needsReview ||
+			(await forReader([toMemoryView(existing)], principal, txn))[0].needsReview != null;
 		await Memory.patch(
 			id,
 			{
-				...CLEARED_REVIEW,
+				...(clearsReview ? CLEARED_REVIEW : {}),
 				confirmed: { by: principal.id, at: new Date().toISOString() },
 				lastEventKind: 'revised',
 				revision: existing.revision + 1,

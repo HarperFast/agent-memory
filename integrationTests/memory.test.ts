@@ -1565,7 +1565,7 @@ suite('@harperfast/agent-memory over HTTP', (ctx: ContextWithHarper) => {
 		return init.sessionId!;
 	}
 
-	test('MCP endpoint exposes the 10 memory tools and memory:///{id} resource template, and enforces lifecycle rules', async () => {
+	test('MCP endpoint exposes the 11 memory tools and memory:///{id} resource template, and enforces lifecycle rules', async () => {
 		const aliceSession = await initMcpSession('alice');
 		const bobSession = await initMcpSession('bob');
 
@@ -1579,7 +1579,19 @@ suite('@harperfast/agent-memory over HTTP', (ctx: ContextWithHarper) => {
 		const toolNames = allToolNames.filter((n) => n !== 'get_MismatchProbe' && n !== 'get_FullTextProbe');
 		deepStrictEqual(
 			toolNames,
-			['confirm', 'confirm-scope', 'get', 'pin', 'recall', 'remember', 'revise', 'unpin', 'watch', 'withdraw'],
+			[
+				'confirm',
+				'confirm-scope',
+				'get',
+				'pin',
+				'recall',
+				'remember',
+				'revise',
+				'supersede',
+				'unpin',
+				'watch',
+				'withdraw',
+			],
 			`unexpected MCP tools: ${JSON.stringify(toolNames)}`,
 		);
 
