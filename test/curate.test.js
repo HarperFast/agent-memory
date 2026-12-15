@@ -97,6 +97,11 @@ describe('the curate grant', () => {
 		await databases.memory.ScopeGrant.put({ id: 'user:cur' });
 		const revoked = await resolvePrincipal(member('cur', 'curator'));
 		assert.equal(curates({ ownerId: 'a', scopes: ['global'] }, revoked), false, 'revoked on the next request');
+		await databases.memory.ScopeGrant.put({ id: 'role:curator', read: ['global'], curate: 'global' });
+		await databases.memory.ScopeGrant.put({ id: 'user:cur', read: ['team:x'], curate: ['team:x'] });
+		const scalar = await resolvePrincipal(member('cur', 'curator'));
+		assert.equal(curates({ ownerId: 'a', scopes: ['global'] }, scalar), false, 'a stored non-list grants nothing');
+		assert.equal(curates({ ownerId: 'a', scopes: ['team:x'] }, scalar), true, 'the user row still grants');
 	});
 });
 
@@ -320,12 +325,12 @@ describe('link and candidates by a curator', () => {
 	const DUPLICATE = 'The nightly compaction job holds the write lock for about ninety seconds.';
 	const duplicatePair = async () => {
 		const older = (
-			await putMemory(idFor('dup-old'), { title: 'Compaction', content: DUPLICATE, scopes: ['global'] }, bob, context)
+			await putMemory(idFor('dup-1-old'), { title: 'Compaction', content: DUPLICATE, scopes: ['global'] }, bob, context)
 		).memory;
 		await new Promise((resolve) => setTimeout(resolve, 2));
 		const newer = (
 			await putMemory(
-				idFor('dup-new'),
+				idFor('dup-2-new'),
 				{ title: 'Compaction lock', content: DUPLICATE, scopes: ['global'] },
 				alice,
 				context,
@@ -433,6 +438,31 @@ describe('MCP: candidatesNote and supersede', () => {
 			[[first.id, true]],
 		);
 		assert.equal(second.candidatesNote, undefined);
+	});
+
+	it('omits the note when the judge says every candidate stays', async () => {
+		applySettings(parseSettings({ mcp: true, supersession: { mode: 'suggest', judge: 'local:judge' } }));
+		const resource = new MemoryMcpResource();
+		const first = await resource.mcpRemember(
+			{ title: 'Compaction', content: COMPACTION, scopes: ['global'] },
+			user('alice'),
+		);
+		for (const verdict of ['refines', 'unrelated']) {
+			models.generator = () => verdict;
+			const next = await resource.mcpRemember(
+				{ title: `Compaction ${verdict}`, content: COMPACTION, scopes: ['global'] },
+				user('alice'),
+			);
+			assert.ok(next.candidates.some((candidate) => candidate.id === first.id && candidate.verdict === verdict));
+			assert.ok(next.candidates.every((candidate) => candidate.verdict === verdict));
+			assert.equal(next.candidatesNote, undefined, verdict);
+		}
+		models.generator = () => 'supersedes';
+		const judged = await resource.mcpRemember(
+			{ title: 'Compaction replaced', content: COMPACTION, scopes: ['global'] },
+			user('alice'),
+		);
+		assert.equal(judged.candidatesNote, CANDIDATES_NOTE, 'suggest mode never applies, so a supersedes verdict asks');
 	});
 
 	it('links through supersede under the REST rules: the owner, and a curator with revisions', async () => {

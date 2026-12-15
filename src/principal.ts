@@ -58,10 +58,11 @@ async function resolveHarperUser(context: any): Promise<PrincipalResolution | un
 	return { id: user.username, grants, actsFor: userGrant?.actsFor };
 }
 
-// A stored value that is not a list grants nothing; createPrincipal reports it as rejected.
-function patternsOf(value: unknown): unknown[] {
-	if (value === undefined || value === null) return [];
-	return Array.isArray(value) ? value : [value];
+// A stored value that is not a list grants nothing.
+function patternsOf(value: unknown): readonly unknown[] {
+	if (Array.isArray(value)) return value;
+	if (value !== undefined && value !== null) warnRejected(value, 'pattern');
+	return [];
 }
 
 // Grants are compiled on every request; warn once per value rather than once per request.

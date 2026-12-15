@@ -115,7 +115,13 @@ const manageable = (user, record) => Boolean(record) && user.active && assignabl
 
 // Grants or an actsFor on a leftover row would pass to a new user of that name the moment it exists.
 function grantRowEmpty(row) {
-	return !row || ((row.read?.length ?? 0) === 0 && (row.write?.length ?? 0) === 0 && row.actsFor == null);
+	return (
+		!row ||
+		((row.read?.length ?? 0) === 0 &&
+			(row.write?.length ?? 0) === 0 &&
+			(row.curate?.length ?? 0) === 0 &&
+			row.actsFor == null)
+	);
 }
 
 /**

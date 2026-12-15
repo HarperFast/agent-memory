@@ -275,7 +275,12 @@ describe('create', () => {
 
 	it('refuses to inherit a leftover grant row or an inbound delegation, and reuses an empty row', async () => {
 		const body = { action: 'create', principal: 'kris@example.com', role: 'eng-public' };
-		for (const row of [{ read: ['customer:*'] }, { write: ['global'] }, { actsFor: 'pat@example.com' }]) {
+		for (const row of [
+			{ read: ['customer:*'] },
+			{ write: ['global'] },
+			{ curate: ['global'] },
+			{ actsFor: 'pat@example.com' },
+		]) {
 			const { store, state } = fakeStore({ grants: { 'kris@example.com': row } });
 			const response = await call(store, { body });
 			assert.equal(response.status, 409, JSON.stringify(row));

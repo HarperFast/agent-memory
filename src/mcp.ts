@@ -72,11 +72,16 @@ export const CANDIDATES_NOTE = [
 	'add scopes to make it fit. If both stay true, or their scopes differ, leave them.',
 ].join(' ');
 
+// A candidate the judge called `refines` or `unrelated` stays, as does one it already superseded.
+function needsAction(candidate: { applied?: boolean; verdict?: string }): boolean {
+	return candidate.applied !== true && (candidate.verdict === undefined || candidate.verdict === 'supersedes');
+}
+
 function writeResult(result: {
 	id: string;
 	revision: number;
 	created: boolean;
-	candidates: Array<{ applied?: boolean }>;
+	candidates: Array<{ applied?: boolean; verdict?: string }>;
 	memory: Record<string, unknown>;
 }) {
 	const { id, revision, created, candidates, memory } = result;
@@ -85,7 +90,7 @@ function writeResult(result: {
 		revision,
 		created,
 		candidates,
-		...(candidates.some((candidate) => candidate.applied !== true) ? { candidatesNote: CANDIDATES_NOTE } : {}),
+		...(candidates.some(needsAction) ? { candidatesNote: CANDIDATES_NOTE } : {}),
 		scopes: memory.scopes,
 		status: memory.status,
 		contentFlag: memory.contentFlag,

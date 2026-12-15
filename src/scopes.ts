@@ -157,6 +157,15 @@ interface CompiledPrincipal {
 }
 
 const NO_LABELS: ScopeMatcher = Object.freeze({ exact: new Set<string>(), namespaces: new Set<string>() });
+const NO_CURATE = Object.freeze({ matcher: NO_LABELS, rejected: Object.freeze([]) as readonly unknown[] });
+
+// Most principals hold no curate grant, so they share NO_CURATE rather than compiling an empty matcher per request.
+function compileCurate(patterns: unknown): { matcher: ScopeMatcher; rejected: readonly unknown[] } {
+	if (patterns === undefined || patterns === null) return NO_CURATE;
+	if (!Array.isArray(patterns)) return { matcher: NO_LABELS, rejected: [patterns] };
+	if (patterns.length === 0) return NO_CURATE;
+	return compileMatcher(patterns);
+}
 
 function patternList(matcher: ScopeMatcher): readonly string[] {
 	const patterns = [...matcher.exact, ...[...matcher.namespaces].map((namespace) => `${namespace}:*`)];
@@ -193,15 +202,11 @@ export function createPrincipal(
 	}
 	const read = compileMatcher(input.grants?.read, id, actsFor);
 	const write = compileMatcher(input.grants?.write, id, actsFor);
-	const curatePatterns = input.grants?.curate;
-	const curate =
-		curatePatterns === undefined || curatePatterns === null
-			? { matcher: NO_LABELS, rejected: [] }
-			: Array.isArray(curatePatterns)
-				? compileMatcher(curatePatterns)
-				: { matcher: NO_LABELS, rejected: [curatePatterns] };
+	const curate = compileCurate(input.grants?.curate);
 	if (onRejected) {
-		for (const pattern of [...read.rejected, ...write.rejected, ...curate.rejected]) onRejected(pattern, 'pattern');
+		for (const pattern of read.rejected) onRejected(pattern, 'pattern');
+		for (const pattern of write.rejected) onRejected(pattern, 'pattern');
+		for (const pattern of curate.rejected) onRejected(pattern, 'pattern');
 	}
 	const principal = {
 		id,
@@ -256,9 +261,8 @@ export function canRead(record: ScopedRecord, principal: Principal): boolean {
 }
 
 /**
- * The curate grant: a principal that is not the owner may withdraw, confirm, link and list candidates for a memory it
- * can read whose every label a curate pattern covers. The curate matcher has no implicit labels and rejects `user:`
- * patterns, so a memory carrying any `user:` label is never curatable.
+ * The curate grant: a readable memory whose every label a curate pattern covers. No implicit labels and no `user:`
+ * patterns, so a memory with any `user:` label is never curatable.
  */
 export function curates(record: ScopedRecord, principal: Principal): boolean {
 	const { curate } = matchersOf(principal);

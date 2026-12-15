@@ -102,8 +102,8 @@ authentication of its own and has no credential tables.
   resolves to a user). The engineering deployment issues them itself, to a provisioner-only caller
   ([deploy/engineering/DESIGN.md](deploy/engineering/DESIGN.md)); the plugin has no part in it.
 - An app with its own principal registry (harper-eye's `AgentPrincipal`) can install a resolver with
-  `setPrincipalResolver((context, next) => …)` that returns `{ id, grants: { read, write }, superUser?,
-source? }`, or `undefined` for unauthenticated. `next()` is the default Harper-user resolution, so a
+  `setPrincipalResolver((context, next) => …)` that returns `{ id, grants: { read, write, curate? },
+superUser?, source? }`, or `undefined` for unauthenticated. `next()` is the default Harper-user resolution, so a
   resolver can handle its own credentials and defer the rest. This exists for migration.
 - Other components on the same instance (harper-eye, Reflex) authorize with this identity and these grants
   rather than their own: `resolvePrincipal` and `canReadLabels` (see Extension points) are the composition
@@ -205,9 +205,9 @@ Rules:
    confirm-scope changes only the content flag, `scopeConfirmed` and `revision`, and a curator's withdraw, confirm
    and link change what the owner's would. Their consequences follow the Supersession and Provenance rules wherever
    the affected rows live: a curator's withdrawal or link flags citers whatever their labels. The one limit is on
-   what a curate-only withdrawal restores: import keeps links outside the superset rule (Import), so a curatable
-   memory can supersede one the curator does not curate, and withdrawing it then answers 403 `curate_scope_exceeded`
-   under its locks, before any write, without naming that memory (`reconcileSuperseded`).
+   what a curate-only withdrawal restores or re-points: import keeps links outside the superset rule (Import), so a
+   curatable memory can supersede one the curator does not curate, and a withdrawal that would change that memory
+   answers 403 `curate_scope_exceeded` under its locks, before any write, without naming it (`reconcileSuperseded`).
 5. **Search pushes the readable set into the query**, applied before the limit in every lane, never
    as a post-filter on a top-k. The set compiles to conditions (`src/scopes.ts` `readableConditions`):
    an `or` of `ownerId = self`, `scopes = <label>` per exact grant (`user:<actsFor>` among them, never
@@ -696,7 +696,7 @@ as REST:
     identical create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and
     `contentFlag` beside `{ id, revision, created, candidates }`; flagged writes also include a fixed
     `quarantineNote` explaining that readers without customer clearance cannot read the memory while its
-    customer-content flag remains set. A result with a candidate not `applied` carries a fixed `candidatesNote`
+    customer-content flag remains set. A result with a candidate not `applied`, and not judged `refines` or `unrelated`, carries a fixed `candidatesNote`
     (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede` when this memory already replaces one, or one
     merged `remember` with `supersedes: [this id, its id]`, and only when this memory's scopes already include the
     other's, since widening scopes to merge would publish a narrower memory's content. It never advises a

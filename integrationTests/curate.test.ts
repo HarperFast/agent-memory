@@ -183,8 +183,8 @@ suite('@harperfast/agent-memory curate grant over HTTP and MCP', (ctx: ContextWi
 		strictEqual(confirmed.body.memory.confirmed.by, 'cur');
 
 		const text = 'The nightly compaction job holds the write lock for about ninety seconds.';
-		const older = memId('dup-old');
-		const newer = memId('dup-new');
+		const older = memId('dup-1-old');
+		const newer = memId('dup-2-new');
 		strictEqual(
 			(await call('bob', 'PUT', older, { title: 'Compaction', content: text, scopes: ['global'] })).status,
 			201,
@@ -230,7 +230,13 @@ suite('@harperfast/agent-memory curate grant over HTTP and MCP', (ctx: ContextWi
 		);
 		strictEqual(first.candidatesNote, undefined);
 		const second = JSON.parse(
-			(await tool('alice', alice, 'remember', { title: 'Grebes again', content: text, scopes: ['global'] })).value,
+			(
+				await tool('alice', alice, 'remember', {
+					title: 'Grebes again',
+					content: `${text} REPLACES`,
+					scopes: ['global'],
+				})
+			).value,
 		);
 		ok(
 			second.candidates.some((candidate: any) => candidate.id === first.id),
