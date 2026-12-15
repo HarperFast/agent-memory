@@ -1233,7 +1233,7 @@ async function reconcileSuperseded(
 	now: Date,
 	mayChange?: (target: any) => boolean,
 ): Promise<string[]> {
-	const changes: Array<{ targetId: string; target: any; next: Record<string, unknown> }> = [];
+	const changes: Array<{ targetId: string; patch: Record<string, unknown> }> = [];
 	for (const targetId of withdrawn.supersedes ?? []) {
 		const target = await Memory.get(targetId, context);
 		if (target?.status !== STATUS_SUPERSEDED) continue;
@@ -1249,10 +1249,6 @@ async function reconcileSuperseded(
 				'curate_scope_exceeded',
 			);
 		}
-		changes.push({ targetId, target, next });
-	}
-	const changed: string[] = [];
-	for (const { targetId, target, next } of changes) {
 		// A memory restored to active that also cited the withdrawn memory gets its review flag in the same patch
 		// so its single transition event remains `restored`.
 		const flagPatch =
@@ -1264,10 +1260,10 @@ async function reconcileSuperseded(
 						now,
 					)
 				: undefined;
-		await Memory.patch(targetId, { ...next, ...flagPatch, revision: target.revision + 1 }, context);
-		changed.push(targetId);
+		changes.push({ targetId, patch: { ...next, ...flagPatch, revision: target.revision + 1 } });
 	}
-	return changed;
+	for (const { targetId, patch } of changes) await Memory.patch(targetId, patch, context);
+	return changes.map(({ targetId }) => targetId);
 }
 
 /** The row is kept as a tombstone, never deleted, so a sink can retract its copy. */

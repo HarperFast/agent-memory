@@ -54,7 +54,7 @@ replacement), or `supersede` when an existing memory already says everything, an
 wrong, or obsolete with nothing to replace it. It sends the revision it reviewed on every change, and a reason on
 every withdrawal. Create it with `provision-user.sh <curator user> curator file:./curator.env`, never with
 `--acts-for` (the script refuses, and refuses to create or rotate a curator that some `actsFor` row still names on
-either side), and stop it by deactivating the user or removing `curate` from `role:curator`;
+either side; `--rotate` with `curator` only rotates an existing curator, never promotes another account), and stop it by deactivating the user or removing `curate` from `role:curator`;
 either takes effect on the next request.
 
 An engineer's agent users act for the engineer's own user through `actsFor` on the agent user's own `ScopeGrant`

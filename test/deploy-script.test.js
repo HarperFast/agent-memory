@@ -261,30 +261,50 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 			{ id: 'user:pat@example.com', actsFor: null },
 		];
 		for (const grants of [
-			[...rows, { id: 'user:m1', actsFor: 'pat@example.com' }],
-			[...rows, { id: 'user:m2', actsFor: 'm1' }],
+			[...rows, { id: 'user:curator-bot', actsFor: 'pat@example.com' }],
+			[...rows, { id: 'user:m2', actsFor: 'curator-bot' }],
 		]) {
-			for (const extra of [[], ['--rotate']]) {
-				const result = provision(['m1', 'curator', 'none', ...extra], grants);
-				assert.equal(result.status, 1, JSON.stringify(grants));
-				assert.match(result.stderr, /never takes part in delegation/);
-				assert.deepEqual(
-					result.operations.map((op) => op.operation),
-					['search_by_value'],
-				);
-			}
+			const created = provision(['curator-bot', 'curator', 'none'], grants);
+			assert.equal(created.status, 1, JSON.stringify(grants));
+			assert.match(created.stderr, /never takes part in delegation/);
+			assert.deepEqual(
+				created.operations.map((op) => op.operation),
+				['search_by_value'],
+			);
+			const rotated = provision(['curator-bot', 'curator', 'none', '--rotate'], grants);
+			assert.equal(rotated.status, 1, JSON.stringify(grants));
+			assert.match(rotated.stderr, /never takes part in delegation/);
+			assert.deepEqual(
+				rotated.operations.map((op) => op.operation),
+				['list_users', 'search_by_value'],
+			);
 		}
-		const clear = provision(['m1', 'curator', 'none', '--rotate'], [...rows, { id: 'user:m3', actsFor: 'pat' }]);
+		const clear = provision(
+			['curator-bot', 'curator', 'none', '--rotate'],
+			[...rows, { id: 'user:m3', actsFor: 'pat' }],
+		);
 		assert.equal(clear.status, 0, clear.stderr);
 		assert.deepEqual(
 			clear.operations.map((op) => op.operation),
-			['search_by_value', 'alter_user'],
+			['list_users', 'search_by_value', 'alter_user'],
 		);
 		const other = provision(['m1', 'eng-public', 'none', '--rotate'], [{ id: 'user:m1', actsFor: 'pat@example.com' }]);
 		assert.deepEqual(
 			other.operations.map((op) => op.operation),
 			['alter_user'],
 		);
+	});
+
+	it('never promotes an existing account to curator by a rotate', () => {
+		for (const username of ['kris@example.com', 'nobody@example.com']) {
+			const result = provision([username, 'curator', 'none', '--rotate']);
+			assert.equal(result.status, 1, username);
+			assert.match(result.stderr, /--rotate keeps a curator a curator/);
+			assert.deepEqual(
+				result.operations.map((op) => op.operation),
+				['list_users'],
+			);
+		}
 	});
 
 	it('sets actsFor within one clearance, as before', () => {

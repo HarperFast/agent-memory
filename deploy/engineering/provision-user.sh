@@ -81,8 +81,15 @@ const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===
   fi
 fi
 
-# A user row left from an earlier role (a --rotate, or a leftover row) can carry a delegation on either side.
+# A user row left from an earlier role (a --rotate, or a leftover row) can carry a delegation on either side, and an
+# account promoted by a rotate would keep owning what it wrote under its old role.
 if [ "$ROLE" = curator ]; then
+  if [ "$MODE" = --rotate ]; then
+    CURRENT_ROLE="$(printf '%s' '{"operation":"list_users"}' | operation | NAME="$USERNAME" node -e '
+const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===process.env.NAME); process.stdout.write(u ? String(u.role?.role ?? "") : "-");')"
+    [ "$CURRENT_ROLE" = curator ] || {
+      echo "--rotate keeps a curator a curator; $USERNAME is ${CURRENT_ROLE/#-/not a user}: create a new user for the curator" >&2; exit 1; }
+  fi
   GRANTS="$(printf '%s' '{"operation":"search_by_value","database":"memory","table":"ScopeGrant","search_attribute":"id","search_value":"*","get_attributes":["id","actsFor"]}' | operation)"
   printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
 const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));

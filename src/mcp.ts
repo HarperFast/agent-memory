@@ -114,7 +114,7 @@ export const MEMORY_MCP_TOOLS = [
 		name: 'remember',
 		method: 'mcpRemember',
 		description:
-			'Create a memory (or idempotently retry an identical create). Recall the topic first: if a memory already says this, revise it when it is yours, or replace it by passing supersedes: [its id] with all of its scopes. When the result lists candidates, follow its candidatesNote rather than leaving a near-duplicate.',
+			'Create a memory (or idempotently retry an identical create). Recall the topic first: if a memory already says this, revise it when it is yours, or replace it by passing supersedes: [its id] with all of its scopes. When the result carries a candidatesNote, follow it rather than leaving a near-duplicate.',
 		inputSchema: {
 			type: 'object',
 			additionalProperties: false,
@@ -271,7 +271,7 @@ export const MEMORY_MCP_TOOLS = [
 		name: 'supersede',
 		method: 'mcpSupersede',
 		description:
-			'Mark existing memories (ids) as superseded by an existing memory (id) at its revision, without writing a new one. You must own or act for id, or, with a curate grant, cover its every scope; its scopes must include all scopes of each superseded memory. A curator also passes revisions: { <id>: <revision> } for every id. Undone only by withdrawing id.',
+			'Mark existing memories (ids) as superseded by an existing memory (id) at its revision, without writing a new one. You must own or act for id, or, with a curate grant, cover its every scope, and be able to write all of its scopes; they must include all scopes of each superseded memory. A curator also passes revisions: { <id>: <revision> } for every id. Undone only by withdrawing id.',
 		inputSchema: {
 			type: 'object',
 			additionalProperties: false,
