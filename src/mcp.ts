@@ -17,7 +17,7 @@ import {
 	withdrawMemory,
 } from './lifecycle.ts';
 import { resolvePrincipal } from './principal.ts';
-import { isScopeLabel, type Principal } from './scopes.ts';
+import { actsAsOwner, isScopeLabel, type Principal, type ScopedRecord } from './scopes.ts';
 import { searchMemories, type SearchParams } from './search.ts';
 
 const REMEMBER_FIELDS = [
@@ -76,20 +76,32 @@ function needsAction(candidate: { applied?: boolean; verdict?: string }): boolea
 	return candidate.applied !== true && (candidate.verdict === undefined || candidate.verdict === 'supersedes');
 }
 
-function writeResult(result: {
+// The note's steps (supersede this id, merge it) are the owner's: a customer reviewer's rescope gets candidates only.
+function wantsCandidatesNote(result: WriteOutcome, principal: Principal): boolean {
+	const { memory, candidates } = result;
+	return (
+		memory.status === 'active' &&
+		(principal.superUser || actsAsOwner(memory as ScopedRecord, principal)) &&
+		candidates.some(needsAction)
+	);
+}
+
+interface WriteOutcome {
 	id: string;
 	revision: number;
 	created: boolean;
 	candidates: Array<{ applied?: boolean; verdict?: string }>;
 	memory: Record<string, unknown>;
-}) {
+}
+
+function writeResult(result: WriteOutcome, principal: Principal) {
 	const { id, revision, created, candidates, memory } = result;
 	return {
 		id,
 		revision,
 		created,
 		candidates,
-		...(memory.status === 'active' && candidates.some(needsAction) ? { candidatesNote: CANDIDATES_NOTE } : {}),
+		...(wantsCandidatesNote(result, principal) ? { candidatesNote: CANDIDATES_NOTE } : {}),
 		scopes: memory.scopes,
 		status: memory.status,
 		contentFlag: memory.contentFlag,
@@ -418,7 +430,7 @@ export const MEMORY_MCP_METHODS = {
 			const { id: rawId, ...body } = payload;
 			const id = rawId === undefined || rawId === null ? randomUUID() : rawId;
 			const result = await putMemory(id, body, principal, mcpLifecycleContext(ctx));
-			return writeResult(result);
+			return writeResult(result, principal);
 		});
 	},
 
@@ -437,7 +449,7 @@ export const MEMORY_MCP_METHODS = {
 			}
 			const ifMatch = formatRevision(revision);
 			const result = await putMemory(id, body, principal, mcpLifecycleContext(ctx, ifMatch));
-			return writeResult(result);
+			return writeResult(result, principal);
 		});
 	},
 

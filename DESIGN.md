@@ -696,8 +696,8 @@ as REST:
     identical create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and
     `contentFlag` beside `{ id, revision, created, candidates }`; flagged writes also include a fixed
     `quarantineNote` explaining that readers without customer clearance cannot read the memory while its
-    customer-content flag remains set. An active result with a candidate not `applied`, and not judged `refines`
-    or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede`
+    customer-content flag remains set. An active result on a memory the caller owns or acts for (or any, for `super_user`), with a candidate not
+    `applied` and not judged `refines` or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede`
     when this memory already replaces one and its scopes include the other's, or by one merged `remember` with
     `supersedes: [this id, its id]` only when the two have the same scopes, since merged text under wider scopes
     would publish the narrower memory's content. It never advises a withdrawal, because revise and retry results
