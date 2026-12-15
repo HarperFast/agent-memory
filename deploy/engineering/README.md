@@ -47,15 +47,17 @@ So does the `curator`. Customer detail that the content check did not flag, or t
 `global` to every reader, `eng-public` included. The `provisioner` has no `ScopeGrant` row.
 
 The `curator` may withdraw, confirm, link and list candidates for any memory whose only label is `global`, whoever
-owns it, including the memories imported for people who have left (DESIGN.md Scopes and grants). It cannot revise
-one, and gets 403 on a memory that also carries another label (`customer:`, `team:`, `user:`). Its withdrawals
-cannot be undone, so the job prefers a merged replacement (`remember` with `supersedes`, undone by withdrawing the
-replacement), or `supersede` when an existing memory already says everything, and withdraws only a memory that is
-wrong, or obsolete with nothing to replace it. It sends the revision it reviewed on every change, and a reason on
-every withdrawal. Create it with `provision-user.sh <curator user> curator file:./curator.env`, never with
-`--acts-for` (the script refuses, and refuses to create or rotate a curator that some `actsFor` row still names on
-either side; `--rotate` with `curator` only rotates an existing curator, never promotes another account), and stop it by deactivating the user or removing `curate` from `role:curator`;
-either takes effect on the next request.
+owns it, including the memories imported for people who have left (DESIGN.md Scopes and grants). It cannot revise one,
+and gets 403 on a memory that also carries another label (`customer:`, `team:`, `user:`). Its withdrawals cannot be
+undone, so the job prefers a merged replacement (`remember` with `supersedes`, undone by withdrawing the replacement),
+or `supersede` when an existing memory already says everything, and withdraws only a memory that is wrong, or obsolete
+with nothing to replace it. It sends the revision it reviewed on every change, and a reason on every withdrawal.
+Create it with `provision-user.sh <curator user> curator file:./curator.env`, never with `--acts-for` (the script
+refuses, and refuses to create or rotate a curator that some `actsFor` row still names on either side, or over a
+leftover `user:<name>` row with grants; `--rotate` with `curator` only rotates an existing curator, never promotes
+another account). Give it a name never used before: a reused name would own whatever its former user wrote, customer
+memories included. Stop it by deactivating the user or removing `curate` from `role:curator`; either takes effect on
+the next request.
 
 An engineer's agent users act for the engineer's own user through `actsFor` on the agent user's own `ScopeGrant`
 row (`{ "id": "user:<agent user>", "actsFor": "<engineer user>" }`), so they can correct the engineer's memories and

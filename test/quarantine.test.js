@@ -390,7 +390,7 @@ describe('review', () => {
 		await rejection(putMemory(id, { scopes: ['customer:quintessa'] }, dave, ifMatch(2)), 403, 'not_memory_owner');
 	});
 
-	it('gives a reviewer rescoping through MCP the candidates but not the owner-only candidatesNote', async () => {
+	it('gives candidatesNote neither to a reviewer rescoping through MCP nor on a quarantined write', async () => {
 		configure();
 		applySettings(parseSettings({ mcp: true, customerContentCheck: { patterns: { namesFile, hosts: HOSTS } } }));
 		await databases.memory.ScopeGrant.put({ id: 'user:fleet', read: ['global'], write: ['global'] });
@@ -418,6 +418,20 @@ describe('review', () => {
 			JSON.stringify(rescoped),
 		);
 		assert.equal(rescoped.candidatesNote, undefined);
+
+		const clean = 'Nightly compaction holds the write lock for ninety seconds on the primary.';
+		await putMemory(idFor('rv-clean'), shared(clean), fleet, context);
+		const flagged = await resource.mcpRemember(
+			{ title: 'Compaction', content: `Zorblax ${clean}`, scopes: ['global'] },
+			{ user: { username: 'fleet' } },
+		);
+		assert.ok(flagged.contentFlag, JSON.stringify(flagged));
+		assert.ok(
+			flagged.candidates.some((candidate) => candidate.id === idFor('rv-clean')),
+			JSON.stringify(flagged),
+		);
+		assert.equal(flagged.candidatesNote, undefined);
+		assert.ok(flagged.quarantineNote);
 	});
 
 	it("leaves the owner's review flag for the owner", async () => {

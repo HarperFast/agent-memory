@@ -90,12 +90,18 @@ const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===
     [ "$CURRENT_ROLE" = curator ] || {
       echo "--rotate keeps a curator a curator; $USERNAME is ${CURRENT_ROLE/#-/not a user}: create a new user for the curator" >&2; exit 1; }
   fi
-  GRANTS="$(printf '%s' '{"operation":"search_by_value","database":"memory","table":"ScopeGrant","search_attribute":"id","search_value":"*","get_attributes":["id","actsFor"]}' | operation)"
+  GRANTS="$(printf '%s' '{"operation":"search_by_value","database":"memory","table":"ScopeGrant","search_attribute":"id","search_value":"*","get_attributes":["id","actsFor","read","write","curate"]}' | operation)"
   printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
 const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
 const delegating=(r)=>typeof r?.id==="string" && r.id.startsWith("user:") && r.actsFor!=null && (r.id==="user:"+name || r.actsFor===name);
 process.exit(rows.some(delegating) ? 1 : 0);' || {
     echo "$NO_DELEGATION; $USERNAME acts for someone or someone acts for it: remove that actsFor first" >&2; exit 1; }
+  # A new curator holds only role:curator: a leftover user row would add its grants to the fleet credential.
+  [ "$MODE" = --rotate ] || printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
+const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
+const row=rows.find((r)=>r?.id==="user:"+name); const empty=(v)=>v==null || (Array.isArray(v) && v.length===0);
+process.exit(row && !(empty(row.read) && empty(row.write) && empty(row.curate)) ? 1 : 0);' || {
+    echo "a leftover ScopeGrant row user:$USERNAME carries grants; delete it, or pick a name never used before" >&2; exit 1; }
 fi
 
 printf '%s' "$BODY" | operation >/dev/null

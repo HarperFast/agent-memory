@@ -692,16 +692,16 @@ each delegating to the same lifecycle, search, and watch functions and enforcing
 as REST:
 
 - **`static mcpTools`**:
-  - `remember` — create a memory (`PUT`; generates a UUID when `id` is omitted, or idempotently retries an
-    identical create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and
-    `contentFlag` beside `{ id, revision, created, candidates }`; flagged writes also include a fixed
-    `quarantineNote` explaining that readers without customer clearance cannot read the memory while its
-    customer-content flag remains set. An active result on a memory the caller owns or acts for (or any, for `super_user`), with a candidate not
-    `applied` and not judged `refines` or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede`
-    when this memory already replaces one and its scopes include the other's, or by one merged `remember` with
-    `supersedes: [this id, its id]` only when the two have the same scopes, since merged text under wider scopes
-    would publish the narrower memory's content. It never advises a withdrawal, because revise and retry results
-    carry it too. REST `PUT` responses carry no note.
+  - `remember` — create a memory (`PUT`; generates a UUID when `id` is omitted, or idempotently retries an identical
+    create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and `contentFlag` beside
+    `{ id, revision, created, candidates }`; flagged writes also include a fixed `quarantineNote` explaining that
+    readers without customer clearance cannot read the memory while its customer-content flag remains set. An active,
+    unflagged result on a memory the caller owns or acts for (or any, for `super_user`), with a candidate not
+    `applied` and not judged `refines` or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one
+    memory per fact, by `supersede` when this memory already replaces one and its scopes include the other's, or by
+    one merged `remember` with `supersedes: [this id, its id]` only when the two have the same scopes, since merged
+    text under wider scopes would publish the narrower memory's content. It never advises a withdrawal, because revise
+    and retry results carry it too. REST `PUT` responses carry no note.
   - `revise` — revise an existing memory (`PUT` with required `revision` mapped to `If-Match: "<revision>"`).
   - `recall` — hybrid search (`q`, `tags`/`tag`, `scopes`/`scope`, `limit`, `includeSuperseded`,
     `includeExpired`, `flagged`, and optional `watch: true` to watch every returned id).

@@ -77,10 +77,12 @@ function needsAction(candidate: { applied?: boolean; verdict?: string }): boolea
 }
 
 // The note's steps (supersede this id, merge it) are the owner's: a customer reviewer's rescope gets candidates only.
+// A quarantined memory never replaces another: uncleared readers would lose the fact.
 function wantsCandidatesNote(result: WriteOutcome, principal: Principal): boolean {
 	const { memory, candidates } = result;
 	return (
 		memory.status === 'active' &&
+		memory.contentFlag == null &&
 		(principal.superUser || actsAsOwner(memory as ScopedRecord, principal)) &&
 		candidates.some(needsAction)
 	);

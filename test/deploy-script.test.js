@@ -295,6 +295,17 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		);
 	});
 
+	it('refuses to create a curator over a leftover user row that carries grants', () => {
+		for (const row of [{ read: ['customer:*'] }, { write: ['team:x'] }, { curate: ['team:x'] }, { read: 'x' }]) {
+			const result = provision(['curator-2', 'curator', 'none'], [{ id: 'user:curator-2', actsFor: null, ...row }]);
+			assert.equal(result.status, 1, JSON.stringify(row));
+			assert.match(result.stderr, /leftover ScopeGrant row user:curator-2 carries grants/);
+			assert.ok(!result.operations.some((op) => op.operation === 'add_user'));
+		}
+		const empty = provision(['curator-2', 'curator', 'none'], [{ id: 'user:curator-2', read: [], actsFor: null }]);
+		assert.equal(empty.status, 0, empty.stderr);
+	});
+
 	it('never promotes an existing account to curator by a rotate', () => {
 		for (const username of ['kris@example.com', 'nobody@example.com']) {
 			const result = provision([username, 'curator', 'none', '--rotate']);
