@@ -144,8 +144,7 @@ export async function findCandidates(
 /**
  * The older memories a write of this memory would propose, for a backfill of links between existing memories:
  * the write-time rules (threshold, a shared scope label, readable by the caller) restricted to memories created
- * before it. Neither judges nor applies; `supersession.mode` governs writes only. Its owner, a delegate, a curator
- * or super_user may ask.
+ * before it. Neither judges nor applies; `supersession.mode` governs writes only.
  */
 export async function memoryCandidates(id: string, principal: Principal, context: object): Promise<Candidate[]> {
 	const record = isMemoryId(id) ? await memoryTable().get(id, context) : undefined;

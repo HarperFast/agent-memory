@@ -103,7 +103,7 @@ describe('deploy/engineering/provision-user.sh', () => {
 });
 
 // ssh runs the remote command locally; docker logs each operation it receives to STUB_LOG (one JSON per line) and
-// answers list_users with STUB_USERS, everything else with ok.
+// answers list_users with STUB_USERS, search_by_value with STUB_GRANTS, everything else with ok.
 function clusterStubs() {
 	const dir = mkdtempSync(join(tmpdir(), 'deploy-cluster-'));
 	writeFileSync(join(dir, 'ssh'), '#!/usr/bin/env bash\nshift 3\nbash -c "$1"\n');
@@ -114,7 +114,7 @@ function clusterStubs() {
 			'case "$1" in',
 			'  ps) echo match-1;;',
 			'  exec) body="$(cat)"; printf "%s\\n" "$body" >>"$STUB_LOG"',
-			'    case "$body" in *list_users*) printf "%s\\n" "$STUB_USERS";; *) echo \'{"message":"ok"}\';; esac;;',
+			'    case "$body" in *list_users*) printf "%s\\n" "$STUB_USERS";; *search_by_value*) printf "%s\\n" "${STUB_GRANTS:-[]}";; *) echo \'{"message":"ok"}\';; esac;;',
 			'esac',
 			'',
 		].join('\n'),
@@ -145,7 +145,7 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		{ username: 'pat@example.com', role: { role: 'eng-public' } },
 		{ username: 'curator-bot', role: { role: 'curator' } },
 	]);
-	function provision(args) {
+	function provision(args, grants = []) {
 		const work = mkdtempSync(join(tmpdir(), 'provision-run-'));
 		const log = join(work, 'ops.log');
 		const result = run('engineering/provision-user.sh', args, {
@@ -155,6 +155,7 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 			AGENT_MEMORY_URL: 'https://memory.invalid',
 			STUB_LOG: log,
 			STUB_USERS: users,
+			STUB_GRANTS: JSON.stringify(grants),
 		});
 		const operations = operationsLogged(log);
 		rmSync(work, { recursive: true, force: true });
@@ -165,8 +166,8 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 		for (const role of ['eng-public', 'provisioner', 'curator']) {
 			const result = provision(['someone@example.com', role, 'none']);
 			assert.equal(result.status, 0, result.stderr);
-			assert.equal(result.operations[0].operation, 'add_user');
-			assert.equal(result.operations[0].role, role);
+			const added = result.operations.find((op) => op.operation === 'add_user');
+			assert.equal(added.role, role);
 		}
 		const refused = provision(['someone@example.com', 'super_user', 'none']);
 		assert.equal(refused.status, 2);
@@ -252,6 +253,38 @@ describe('deploy/engineering/provision-user.sh roles, targets and delegation', (
 			assert.match(result.stderr, /never takes part in delegation/);
 			assert.ok(!result.operations.some((op) => op.operation === 'add_user'), role);
 		}
+	});
+
+	it('refuses to create or rotate a curator that a leftover actsFor row puts in a delegation', () => {
+		const rows = [
+			{ id: 'role:curator', actsFor: null },
+			{ id: 'user:pat@example.com', actsFor: null },
+		];
+		for (const grants of [
+			[...rows, { id: 'user:m1', actsFor: 'pat@example.com' }],
+			[...rows, { id: 'user:m2', actsFor: 'm1' }],
+		]) {
+			for (const extra of [[], ['--rotate']]) {
+				const result = provision(['m1', 'curator', 'none', ...extra], grants);
+				assert.equal(result.status, 1, JSON.stringify(grants));
+				assert.match(result.stderr, /never takes part in delegation/);
+				assert.deepEqual(
+					result.operations.map((op) => op.operation),
+					['search_by_value'],
+				);
+			}
+		}
+		const clear = provision(['m1', 'curator', 'none', '--rotate'], [...rows, { id: 'user:m3', actsFor: 'pat' }]);
+		assert.equal(clear.status, 0, clear.stderr);
+		assert.deepEqual(
+			clear.operations.map((op) => op.operation),
+			['search_by_value', 'alter_user'],
+		);
+		const other = provision(['m1', 'eng-public', 'none', '--rotate'], [{ id: 'user:m1', actsFor: 'pat@example.com' }]);
+		assert.deepEqual(
+			other.operations.map((op) => op.operation),
+			['alter_user'],
+		);
 	});
 
 	it('sets actsFor within one clearance, as before', () => {

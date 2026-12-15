@@ -279,6 +279,7 @@ describe('create', () => {
 			{ read: ['customer:*'] },
 			{ write: ['global'] },
 			{ curate: ['global'] },
+			{ curate: 42 },
 			{ actsFor: 'pat@example.com' },
 		]) {
 			const { store, state } = fakeStore({ grants: { 'kris@example.com': row } });

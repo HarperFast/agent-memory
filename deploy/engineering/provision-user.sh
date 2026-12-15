@@ -81,6 +81,16 @@ const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===
   fi
 fi
 
+# A user row left from an earlier role (a --rotate, or a leftover row) can carry a delegation on either side.
+if [ "$ROLE" = curator ]; then
+  GRANTS="$(printf '%s' '{"operation":"search_by_value","database":"memory","table":"ScopeGrant","search_attribute":"id","search_value":"*","get_attributes":["id","actsFor"]}' | operation)"
+  printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
+const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
+const delegating=(r)=>typeof r?.id==="string" && r.id.startsWith("user:") && r.actsFor!=null && (r.id==="user:"+name || r.actsFor===name);
+process.exit(rows.some(delegating) ? 1 : 0);' || {
+    echo "$NO_DELEGATION; $USERNAME acts for someone or someone acts for it: remove that actsFor first" >&2; exit 1; }
+fi
+
 printf '%s' "$BODY" | operation >/dev/null
 echo "user $USERNAME ($ROLE): ${OP} ok"
 

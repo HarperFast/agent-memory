@@ -696,11 +696,12 @@ as REST:
     identical create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and
     `contentFlag` beside `{ id, revision, created, candidates }`; flagged writes also include a fixed
     `quarantineNote` explaining that readers without customer clearance cannot read the memory while its
-    customer-content flag remains set. A result with a candidate not `applied`, and not judged `refines` or `unrelated`, carries a fixed `candidatesNote`
-    (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede` when this memory already replaces one, or one
-    merged `remember` with `supersedes: [this id, its id]`, and only when this memory's scopes already include the
-    other's, since widening scopes to merge would publish a narrower memory's content. It never advises a
-    withdrawal, because revise and retry results carry it too. REST `PUT` responses carry no note.
+    customer-content flag remains set. An active result with a candidate not `applied`, and not judged `refines`
+    or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one memory per fact, by `supersede`
+    when this memory already replaces one and its scopes include the other's, or by one merged `remember` with
+    `supersedes: [this id, its id]` only when the two have the same scopes, since merged text under wider scopes
+    would publish the narrower memory's content. It never advises a withdrawal, because revise and retry results
+    carry it too. REST `PUT` responses carry no note.
   - `revise` — revise an existing memory (`PUT` with required `revision` mapped to `If-Match: "<revision>"`).
   - `recall` — hybrid search (`q`, `tags`/`tag`, `scopes`/`scope`, `limit`, `includeSuperseded`,
     `includeExpired`, `flagged`, and optional `watch: true` to watch every returned id).
@@ -709,7 +710,7 @@ as REST:
     optional `reason`, required of a curator).
   - `pin` / `unpin` — pin or unpin a memory for session bootstrap.
   - `confirm` — clear `needsReview` on a memory the caller owns, acts for or curates, and record `confirmed`
-    (optional `revision` mapped to `If-Match`, required of a curator).
+    (optional `revision` mapped to `If-Match`, required of a curator, who clears only a flag shown to it).
   - `supersede` — the link (`POST /Memory/<id>/supersedes`): `id`, required `revision` mapped to `If-Match`,
     `ids` and optional `revisions`, under the same rules.
   - `confirm-scope` — a customer reviewer's confirm-scope (optional `revision` mapped to `If-Match`).

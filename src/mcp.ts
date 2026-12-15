@@ -64,15 +64,14 @@ const QUERY_MAX_CHARS = 1000;
 const QUARANTINE_NOTE =
 	'This memory is quarantined from readers without customer clearance while its customer-content flag remains set.';
 // Fixed text: the candidates are other principals' data, so none of their content is echoed here.
-export const CANDIDATES_NOTE = [
-	'Similar memories already exist (candidates). Check each with get, and keep one memory per fact:',
-	'if this memory replaces one and already says everything worth keeping, call supersede with this id, its revision',
-	'and ids: [that id]; if the two need merging, call remember once with the merged text and',
-	"supersedes: [this id, that id]. Either way this memory's scopes must already include all of the other's; never",
-	'add scopes to make it fit. If both stay true, or their scopes differ, leave them.',
+const CANDIDATES_NOTE = [
+	'Similar memories already exist (candidates). Check each with get, and keep one memory per fact.',
+	'If this memory replaces one and already says everything worth keeping, and its scopes include all of the',
+	"other's, call supersede with this id, its revision and ids: [that id]. If the two need merging and have the same",
+	'scopes, call remember once with the merged text, those scopes and supersedes: [this id, that id]. Never add',
+	'scopes to make either fit. If both stay true, or their scopes rule both out, leave them.',
 ].join(' ');
 
-// A candidate the judge called `refines` or `unrelated` stays, as does one it already superseded.
 function needsAction(candidate: { applied?: boolean; verdict?: string }): boolean {
 	return candidate.applied !== true && (candidate.verdict === undefined || candidate.verdict === 'supersedes');
 }
@@ -90,7 +89,7 @@ function writeResult(result: {
 		revision,
 		created,
 		candidates,
-		...(candidates.some(needsAction) ? { candidatesNote: CANDIDATES_NOTE } : {}),
+		...(memory.status === 'active' && candidates.some(needsAction) ? { candidatesNote: CANDIDATES_NOTE } : {}),
 		scopes: memory.scopes,
 		status: memory.status,
 		contentFlag: memory.contentFlag,

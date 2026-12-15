@@ -159,7 +159,6 @@ interface CompiledPrincipal {
 const NO_LABELS: ScopeMatcher = Object.freeze({ exact: new Set<string>(), namespaces: new Set<string>() });
 const NO_CURATE = Object.freeze({ matcher: NO_LABELS, rejected: Object.freeze([]) as readonly unknown[] });
 
-// Most principals hold no curate grant, so they share NO_CURATE rather than compiling an empty matcher per request.
 function compileCurate(patterns: unknown): { matcher: ScopeMatcher; rejected: readonly unknown[] } {
 	if (patterns === undefined || patterns === null) return NO_CURATE;
 	if (!Array.isArray(patterns)) return { matcher: NO_LABELS, rejected: [patterns] };

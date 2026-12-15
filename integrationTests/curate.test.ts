@@ -229,6 +229,8 @@ suite('@harperfast/agent-memory curate grant over HTTP and MCP', (ctx: ContextWi
 			(await tool('alice', alice, 'remember', { title: 'Grebes', content: text, scopes: ['global'] })).value,
 		);
 		strictEqual(first.candidatesNote, undefined);
+		// Write-time candidates do not wait for the index; a search does.
+		strictEqual((await call('alice', 'GET', '?q=grebe')).status, 200);
 		const second = JSON.parse(
 			(
 				await tool('alice', alice, 'remember', {

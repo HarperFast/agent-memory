@@ -58,7 +58,6 @@ async function resolveHarperUser(context: any): Promise<PrincipalResolution | un
 	return { id: user.username, grants, actsFor: userGrant?.actsFor };
 }
 
-// A stored value that is not a list grants nothing.
 function patternsOf(value: unknown): readonly unknown[] {
 	if (Array.isArray(value)) return value;
 	if (value !== undefined && value !== null) warnRejected(value, 'pattern');

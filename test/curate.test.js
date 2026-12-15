@@ -4,7 +4,6 @@ import { __test, databases, models } from 'harper';
 import { resolvePrincipal, setPrincipalResolver } from '../dist/index.js';
 import { importMemories } from '../dist/import.js';
 import { confirmMemory, getMemory, linkSupersedes, putMemory, withdrawMemory } from '../dist/lifecycle.js';
-import { CANDIDATES_NOTE } from '../dist/mcp.js';
 import { MemoryMcpResource } from '../dist/resource.js';
 import { createPrincipal, curates } from '../dist/scopes.js';
 import { applySettings, parseSettings } from '../dist/settings.js';
@@ -128,7 +127,6 @@ describe('withdraw by a curator', () => {
 		await rejection(withdrawMemory(target.id, { reason: 'stale' }, curator, ifMatch(9)), 412, 'precondition_failed');
 		assert.ok(!lockedIds().includes(citer.id), 'no refused request planned the citer fan-out');
 		assert.equal(stored(target.id).status, 'active');
-		// The owner keeps `*` and an optional reason.
 		await withdrawMemory(target.id, {}, bob, ifMatch('*'));
 		assert.equal(stored(target.id).status, 'withdrawn');
 	});
@@ -206,7 +204,6 @@ describe('withdraw by a curator', () => {
 		}
 		assert.equal(stored(idFor('imp-team')).status, 'superseded');
 		assert.equal(stored(idFor('imp-cust')).status, 'superseded');
-		// The owner's withdrawal is not limited.
 		await withdrawMemory(idFor('imp-new'), {}, root, ifMatch(1));
 		assert.equal(stored(idFor('imp-team')).status, 'active');
 	});
@@ -237,6 +234,38 @@ describe('withdraw by a curator', () => {
 		await withdrawMemory(idFor('older'), { reason: 'duplicate' }, curator, ifMatch(1));
 		assert.equal(stored(idFor('older')).status, 'withdrawn');
 		assert.equal(stored(idFor('base')).supersededBy, idFor('newer'));
+	});
+
+	it('is refused a withdrawal that would re-point an uncurated predecessor', async () => {
+		const row = (tag, scopes, createdAt, extra = {}) => ({
+			id: idFor(tag),
+			ownerId: 'former-staff',
+			title: tag,
+			content: `${tag} content`,
+			scopes,
+			status: 'active',
+			createdAt,
+			...extra,
+		});
+		await importMemories(
+			{
+				rows: [
+					row('rp-older', ['global', 'team:x'], '2026-01-01T00:00:00.000Z', { supersedes: [idFor('rp-base')] }),
+					row('rp-newer', ['global'], '2026-02-01T00:00:00.000Z', { supersedes: [idFor('rp-base')] }),
+					row('rp-base', ['global', 'team:x'], '2025-12-01T00:00:00.000Z'),
+				],
+			},
+			root,
+			context,
+		);
+		assert.equal(stored(idFor('rp-base')).supersededBy, idFor('rp-newer'));
+		await rejection(
+			withdrawMemory(idFor('rp-newer'), { reason: 'duplicate' }, curator, ifMatch(1)),
+			403,
+			'curate_scope_exceeded',
+		);
+		assert.equal(stored(idFor('rp-newer')).status, 'active');
+		assert.equal(stored(idFor('rp-base')).supersededBy, idFor('rp-newer'));
 	});
 
 	it('flags citers outside its labels without revealing them', async () => {
@@ -370,7 +399,6 @@ describe('link and candidates by a curator', () => {
 			403,
 			'not_memory_owner',
 		);
-		// The owner's link still needs neither.
 		await linkSupersedes(newer.id, { ids: [older.id] }, alice, ifMatch('*'));
 		assert.equal(stored(older.id).status, 'superseded');
 	});
@@ -415,10 +443,26 @@ describe('MCP: candidatesNote and supersede', () => {
 			second.candidates.map((candidate) => candidate.id),
 			[first.id],
 		);
-		assert.equal(second.candidatesNote, CANDIDATES_NOTE);
+		assert.match(second.candidatesNote, /call supersede with this id/);
+		assert.match(second.candidatesNote, /same scopes/);
+		assert.doesNotMatch(second.candidatesNote, /withdraw/);
 		const revised = await resource.mcpRevise({ id: second.id, revision: 1, tags: ['ops'] }, user('alice'));
-		assert.equal(revised.candidatesNote, CANDIDATES_NOTE);
-		assert.doesNotMatch(CANDIDATES_NOTE, /withdraw/);
+		assert.equal(revised.candidatesNote, second.candidatesNote);
+	});
+
+	it('omits the note on an identical retry of a memory that has since been superseded', async () => {
+		const resource = new MemoryMcpResource();
+		const write = { id: idFor('retried'), title: 'Compaction', content: COMPACTION, scopes: ['global'] };
+		await resource.mcpRemember(write, user('alice'));
+		const replacement = await resource.mcpRemember(
+			{ title: 'Compaction', content: COMPACTION, scopes: ['global'], supersedes: [write.id] },
+			user('alice'),
+		);
+		const retry = await resource.mcpRemember(write, user('alice'));
+		assert.equal(retry.status, 'superseded');
+		assert.equal(retry.created, false);
+		assert.equal(retry.candidatesNote, undefined, JSON.stringify(retry));
+		assert.ok(replacement.id);
 	});
 
 	it('omits the note when every candidate was applied by the judge', async () => {
@@ -462,7 +506,7 @@ describe('MCP: candidatesNote and supersede', () => {
 			{ title: 'Compaction replaced', content: COMPACTION, scopes: ['global'] },
 			user('alice'),
 		);
-		assert.equal(judged.candidatesNote, CANDIDATES_NOTE, 'suggest mode never applies, so a supersedes verdict asks');
+		assert.match(judged.candidatesNote, /supersede/, 'suggest mode never applies, so a supersedes verdict asks');
 	});
 
 	it('links through supersede under the REST rules: the owner, and a curator with revisions', async () => {
