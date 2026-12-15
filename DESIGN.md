@@ -701,7 +701,8 @@ as REST:
     memory per fact, by `supersede` when this memory already replaces one and its scopes include the other's, or by
     one merged `remember` with `supersedes: [this id, its id]` only when the two have the same scopes, since merged
     text under wider scopes would publish the narrower memory's content. It never advises a withdrawal, because revise
-    and retry results carry it too. REST `PUT` responses carry no note.
+    and retry results carry it too. A flag the asynchronous model check sets after the write answers is not seen, and
+    the note still comes. REST `PUT` responses carry no note.
   - `revise` — revise an existing memory (`PUT` with required `revision` mapped to `If-Match: "<revision>"`).
   - `recall` — hybrid search (`q`, `tags`/`tag`, `scopes`/`scope`, `limit`, `includeSuperseded`,
     `includeExpired`, `flagged`, and optional `watch: true` to watch every returned id).

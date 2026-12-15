@@ -101,7 +101,7 @@ process.exit(rows.some(delegating) ? 1 : 0);' || {
 const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
 const row=rows.find((r)=>r?.id==="user:"+name); const empty=(v)=>v==null || (Array.isArray(v) && v.length===0);
 process.exit(row && !(empty(row.read) && empty(row.write) && empty(row.curate)) ? 1 : 0);' || {
-    echo "a leftover ScopeGrant row user:$USERNAME carries grants; delete it, or pick a name never used before" >&2; exit 1; }
+    echo "a leftover ScopeGrant row user:$USERNAME carries grants: pick a name never used before" >&2; exit 1; }
 fi
 
 printf '%s' "$BODY" | operation >/dev/null
