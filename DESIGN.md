@@ -64,7 +64,7 @@ database).
   every embed into another vector space, with no refusal to see. One write, import or search takes its model,
   caps and flag from one settings snapshot (`EmbeddingSettings`); the table embedder truncates only a row
   recorded under the configured `embeddingModel`.
-- `ScopeGrant` — read/write scope patterns held by a Harper role or user; a user's row may also name the
+- `ScopeGrant` — read/write/curate scope patterns held by a Harper role or user; a user's row may also name the
   principal it acts for (`actsFor`, Identity).
 - `MemoryPin` — a principal's pinned memories (`<principalId>:<memoryId>`), loaded first at session bootstrap.
 - `MemoryWatch` — a principal's time-bounded interest in specific memories (live updates).
@@ -102,8 +102,8 @@ authentication of its own and has no credential tables.
   resolves to a user). The engineering deployment issues them itself, to a provisioner-only caller
   ([deploy/engineering/DESIGN.md](deploy/engineering/DESIGN.md)); the plugin has no part in it.
 - An app with its own principal registry (harper-eye's `AgentPrincipal`) can install a resolver with
-  `setPrincipalResolver((context, next) => …)` that returns `{ id, grants: { read, write }, superUser?,
-source? }`, or `undefined` for unauthenticated. `next()` is the default Harper-user resolution, so a
+  `setPrincipalResolver((context, next) => …)` that returns `{ id, grants: { read, write, curate? },
+superUser?, source? }`, or `undefined` for unauthenticated. `next()` is the default Harper-user resolution, so a
   resolver can handle its own credentials and defer the rest. This exists for migration.
 - Other components on the same instance (harper-eye, Reflex) authorize with this identity and these grants
   rather than their own: `resolvePrincipal` and `canReadLabels` (see Extension points) are the composition
@@ -159,6 +159,18 @@ are read on every request, so revoking one takes effect on the next request. An 
 and is logged; at most 256 patterns per principal count (the implicit `user:` labels do not), which bounds the
 condition every search carries.
 
+**Curate.** A grant row may also list `curate` patterns (same grammar). A principal curates a memory it can read
+(rule 1) whose every label a curate pattern covers (`curates`, `src/scopes.ts`): every label, because a withdrawal
+removes the memory from every audience it has. Unlike `read` and `write`, curate has no implicit labels and still
+ignores `user:` patterns, so a memory carrying any `user:` label is never curatable, and `actsFor` does not carry
+it. A curator withdraws, confirms, links (as the replacement) and lists candidates for memories it does not own
+(rule 3), and never revises or rescopes them. It acts on the revision it judged: with curate as its only authority,
+withdraw, confirm and link need `If-Match` naming one revision (`*` or a list → 428), a link also `revisions` for
+every target (428 `revisions_required`), and a withdrawal a `reason` (400 `reason_required`). These are checked
+after authority, so a non-reader still gets the missing-id 404. A withdrawal cannot be undone, and neither can a
+link except by withdrawing the replacement, so a curator prefers a merged replacement (`supersedes` on a create,
+undone by withdrawing it) and withdraws only a memory that is wrong, or obsolete with nothing to replace it.
+
 Rules:
 
 1. **Read**: `scopes ∩ readable(caller) ≠ ∅`, or the caller is the owner. A withdrawn memory is
@@ -177,7 +189,8 @@ Rules:
    its other delegates can edit it; any other create is owned by its writer (`createScopesAndOwner`), which keeps an
    uncleared writer able to read, and so fix, its own content-flagged write.
 3. **Edit**: only the owner, a principal acting for the owner, or `super_user` revises, withdraws, confirms,
-   links or lists candidates, apart from the customer-content review (rule 4). A delegate must still read the
+   links or lists candidates, apart from the customer-content review (rule 4) and a curator (Curate, above), which
+   does all of these but revise. A delegate must still read the
    memory through its labels (`actsAsOwner`): delegation never adds the owner's other labels or the owner's
    ownership-based reads (withdrawn, content-flagged), so a delegate that cannot read gets what a stranger gets.
    The owner keeps its own read of whatever labels a delegate gives its memory, as it does after a customer
@@ -185,11 +198,16 @@ Rules:
    Read access never grants edit; a reader that is not the owner gets 403 (`not_memory_owner`; on a revise it
    names the route left, a merged replacement with `supersedes: [id]`), and a non-reader gets 404 on `DELETE`
    or 409 `id_unavailable` on `PUT`.
-4. **Supersede, review flags and customer-content review**: see below. They are the only writes that touch
+4. **Supersede, review flags, customer-content review and curate**: see below. They are the only writes that touch
    another principal's memory: a supersede changes only status fields (`status`, `supersededBy`, `revision`),
    a flag only `needsReview`, `needsReviewSince` and `revision`, a customer reviewer's rescope only `scopes`
-   (into `customer:` labels) and its consequences, a customer reviewer may withdraw a flagged memory, and a
-   confirm-scope changes only the content flag, `scopeConfirmed` and `revision`.
+   (into `customer:` labels) and its consequences, a customer reviewer may withdraw a flagged memory, a
+   confirm-scope changes only the content flag, `scopeConfirmed` and `revision`, and a curator's withdraw, confirm
+   and link change what the owner's would. Their consequences follow the Supersession and Provenance rules wherever
+   the affected rows live: a curator's withdrawal or link flags citers whatever their labels. The one limit is on
+   what a curate-only withdrawal restores or re-points: import keeps links outside the superset rule (Import), so a
+   curatable memory can supersede one the curator does not curate, and a withdrawal that would change that memory
+   answers 403 `curate_scope_exceeded` under its locks, before any write, without naming it (`reconcileSuperseded`).
 5. **Search pushes the readable set into the query**, applied before the limit in every lane, never
    as a post-filter on a top-k. The set compiles to conditions (`src/scopes.ts` `readableConditions`):
    an `or` of `ownerId = self`, `scopes = <label>` per exact grant (`user:<actsFor>` among them, never
@@ -203,16 +221,16 @@ Rules:
 
 ## Lifecycle
 
-| Operation           | Effect                                                                                                                                                                                                                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| create (`PUT`)      | client chooses `id` (`^[A-Za-z0-9_-]{16,64}$`); absent id creates at `revision: 1` and returns `201 { id, revision, candidates, contentFlag }`; `If-None-Match: *` makes `PUT` create-only (`412` if the id exists); an identical retry returns `200 { id, revision, candidates, contentFlag }`                                         |
-| revise (`PUT`)      | `PUT /Memory/<id>` on an owned memory whose editable fields (`title`, `content`, `tags`, `scopes`, `evidence`, `validUntil`) differ from the stored ones requires `If-Match: "<revision>"` (or `*`; missing → 428, stale → 412), bumps `revision`, clears `needsReview`, and returns `200 { id, revision, candidates, contentFlag }`    |
-| confirm-scope       | `POST /Memory/<id>/confirm-scope` (a reviewer holding `customer:*` read and write, or `super_user`; 403 `customer_clearance_required` otherwise, the missing-id 404 for a non-reader) clears the content flag and records `scopeConfirmed: { by, at }`; `If-Match` honoured when sent; 409 `not_flagged`, 409 on a withdrawn memory     |
-| supersede           | create a memory via `PUT /Memory/<id>` with `supersedes: [ids]` (`supersedes` on a revise is 400 `supersedes_not_allowed`)                                                                                                                                                                                                              |
-| link                | `POST /Memory/<id>/supersedes { ids, revisions? }` with `If-Match: "<revision>"` (missing → 428, stale → 412) links an existing memory as the replacement of existing older ones, under the supersede rules (see Supersession); returns `{ memory }`                                                                                    |
-| withdraw (`DELETE`) | `DELETE /Memory/<id>?reason=` requires `If-Match: "<revision>"` (or `*`; missing → 428, stale → 412); sets `status = withdrawn` and `withdrawnBy` (the caller), keeps the row as a tombstone, never deletes it                                                                                                                          |
-| pin / unpin         | records or deletes the caller's `MemoryPin` row (`<principalId>:<memoryId>`, up to 50 pins per principal; withdrawn pins are pruned on pin, 409 `pin_limit_exceeded` past 50); `pin` requires read access (same 404 when missing or unreadable), while `unpin` always deletes the caller's pin and includes `memory` only when readable |
-| confirm             | `POST /Memory/<id>/confirm` (owner, its delegate or `super_user`; 403 for another reader, the missing-id 404 for a non-reader) clears `needsReview`, records `confirmed: { by, at }` and bumps `revision`; `If-Match` is honoured when sent (412) but not required; 409 on a superseded or withdrawn memory                             |
+| Operation           | Effect                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| create (`PUT`)      | client chooses `id` (`^[A-Za-z0-9_-]{16,64}$`); absent id creates at `revision: 1` and returns `201 { id, revision, candidates, contentFlag }`; `If-None-Match: *` makes `PUT` create-only (`412` if the id exists); an identical retry returns `200 { id, revision, candidates, contentFlag }`                                                                                   |
+| revise (`PUT`)      | `PUT /Memory/<id>` on an owned memory whose editable fields (`title`, `content`, `tags`, `scopes`, `evidence`, `validUntil`) differ from the stored ones requires `If-Match: "<revision>"` (or `*`; missing → 428, stale → 412), bumps `revision`, clears `needsReview`, and returns `200 { id, revision, candidates, contentFlag }`                                              |
+| confirm-scope       | `POST /Memory/<id>/confirm-scope` (a reviewer holding `customer:*` read and write, or `super_user`; 403 `customer_clearance_required` otherwise, the missing-id 404 for a non-reader) clears the content flag and records `scopeConfirmed: { by, at }`; `If-Match` honoured when sent; 409 `not_flagged`, 409 on a withdrawn memory                                               |
+| supersede           | create a memory via `PUT /Memory/<id>` with `supersedes: [ids]` (`supersedes` on a revise is 400 `supersedes_not_allowed`)                                                                                                                                                                                                                                                        |
+| link                | `POST /Memory/<id>/supersedes { ids, revisions? }` with `If-Match: "<revision>"` (missing → 428, stale → 412) links an existing memory as the replacement of existing older ones, under the supersede rules (see Supersession); returns `{ memory }`                                                                                                                              |
+| withdraw (`DELETE`) | `DELETE /Memory/<id>?reason=` requires `If-Match: "<revision>"` (or `*`; missing → 428, stale → 412; a curator: one revision and a reason, Scopes and grants); sets `status = withdrawn` and `withdrawnBy` (the caller), keeps the row as a tombstone, never deletes it                                                                                                           |
+| pin / unpin         | records or deletes the caller's `MemoryPin` row (`<principalId>:<memoryId>`, up to 50 pins per principal; withdrawn pins are pruned on pin, 409 `pin_limit_exceeded` past 50); `pin` requires read access (same 404 when missing or unreadable), while `unpin` always deletes the caller's pin and includes `memory` only when readable                                           |
+| confirm             | `POST /Memory/<id>/confirm` (owner, its delegate, a curator or `super_user`; 403 for another reader, the missing-id 404 for a non-reader) clears `needsReview` (a curator only a flag shown to it), records `confirmed: { by, at }` and bumps `revision`; `If-Match` is honoured when sent (412) but not required, except from a curator; 409 on a superseded or withdrawn memory |
 
 `status` is `active | superseded | withdrawn`. Search returns `active` by default. Owners share one id
 namespace: `PUT /Memory/<id>` to an existing id owned by another principal returns `403
@@ -300,8 +318,9 @@ first-class operation, and the write path proposes it.
   that already exist, typically imported history whose source never recorded the link. It runs the
   create-time code (`planSupersede` / `applySupersede`, shared with `PUT`): the same refusals per target
   (404 missing or unreadable, 409 withdrawn, 403 narrowing), the same pointer rule, and the same flags.
-  The caller owns the replacement, acts for its owner, or is `super_user` (a reader that is not the owner gets 403, a
-  non-reader the missing-id 404) and, as on a create, can still write every label of the replacement
+  The caller owns the replacement, acts for its owner, curates it (with `revisions` for every id), or is `super_user`
+  (a reader that is not the owner gets 403, a non-reader the missing-id 404) and, as on a create, can still write
+  every label of the replacement
   (403 `scope_not_writable`). `If-Match` names the replacement's revision; `revisions`, when sent,
   maps every id to the target revision the caller judged, checked under the target's lock (412). The
   replacement gains the new ids in `supersedes`, a `revision` bump and `lastEventKind: revised`; its
@@ -325,8 +344,8 @@ first-class operation, and the write path proposes it.
   lists is still stored `active` (only import derives the new row's own status from the graph).
 - **Candidates for an existing memory** (`GET /Memory/<id>/candidates`, `memoryCandidates`): the write-time
   candidates (below) of a stored memory, from its stored vector, restricted to memories created before it
-  (`createdAt`, then id), as `{ candidates: [{ id, title, similarity }] }`. Owner, its delegate or `super_user`, with the
-  same 403 / missing-id 404 split as a link, and 409 for a withdrawn memory. It neither judges nor applies,
+  (`createdAt`, then id), as `{ candidates: [{ id, title, similarity }] }`. Owner, its delegate, a curator or
+  `super_user`, with the same 403 / missing-id 404 split as a link, and 409 for a withdrawn memory. It neither judges nor applies,
   ignores `supersession.mode` (which governs writes), and, unlike a write's advisory search, waits for index
   coverage (as a search does: about one index flush, 503 past 5 s) and fails with the search (503 / 500)
   instead of answering `[]`, so a report run right after a bulk import misses nothing. The older-than rule is
@@ -377,7 +396,9 @@ one of its supports changing.
   restoring a memory to `active` flag nothing, and a restore does not clear flags it left behind. A
   memory that a withdrawal restores, and that cites the withdrawn memory, is flagged like any citer.
 - **First cause stands**: a memory already flagged keeps its first flag, unrewritten, until its owner
-  revises it or calls `confirm`. A review should therefore re-check all of its memory evidence.
+  revises it or it is confirmed. A review should therefore re-check all of its memory evidence. A curator's
+  `confirm` clears only a flag shown to it (Who sees a flag, below) and otherwise records `confirmed` and leaves the
+  flag for readers who can judge its source.
 - **`confirmed` is an event, not a state**: it records the latest confirmation `{ by, at }` and survives
   later revisions; compare it with `lastEditor.revisedAt` to see which came last.
 - **Not its replacement**: a memory that lists X in `supersedes` (on create, in the same import, or by a
@@ -482,7 +503,7 @@ mounted with `hidden = false` only when the plugin option `mcp` is `true` (defau
 | `GET /Memory/?q=&tag=&scope=&limit=&includeSuperseded=&includeExpired=&flagged=&watch=` | search (no `q`: newest first; `flagged=true`: content-flagged memories the caller can read; `watch=true` watches every returned id) |
 | `GET /Memory/?order=created&after=<createdAt>,<id>&limit=`                              | list oldest first by `createdAt`, then id, one page after the cursor (no `q`)                                                       |
 | `GET /Memory/?…&includeWithdrawn=true`                                                  | also list withdrawn memories (`super_user` only; the response carries `includeWithdrawn: true`)                                     |
-| `GET /Memory/<id>/candidates`                                                           | older memories this one may replace (`{ candidates }`; owner, its delegate or `super_user`)                                         |
+| `GET /Memory/<id>/candidates`                                                           | older memories this one may replace (`{ candidates }`; owner, its delegate, a curator or `super_user`)                              |
 | `POST /Memory/<id>/supersedes`                                                          | link existing memories as superseded by this one (`{ ids, revisions? }` + `If-Match`; `{ memory }`)                                 |
 | `GET /Memory/bootstrap?q=&budget=&entryOverhead=&sectionItemOverhead=&watch=`           | session-start context (`watch=true` watches every returned id)                                                                      |
 | `POST /Memory/<id>/pin` · `/unpin`                                                      | per-reader pin / unpin (empty or `{}` body)                                                                                         |
@@ -671,19 +692,28 @@ each delegating to the same lifecycle, search, and watch functions and enforcing
 as REST:
 
 - **`static mcpTools`**:
-  - `remember` — create a memory (`PUT`; generates a UUID when `id` is omitted, or idempotently retries an
-    identical create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and
-    `contentFlag` beside `{ id, revision, created, candidates }`; flagged writes also include a fixed
-    `quarantineNote` explaining that readers without customer clearance cannot read the memory while its
-    customer-content flag remains set.
+  - `remember` — create a memory (`PUT`; generates a UUID when `id` is omitted, or idempotently retries an identical
+    create). `remember` and `revise` return the stored `scopes`, `status`, `needsReview` and `contentFlag` beside
+    `{ id, revision, created, candidates }`; flagged writes also include a fixed `quarantineNote` explaining that
+    readers without customer clearance cannot read the memory while its customer-content flag remains set. An active,
+    unflagged result on a memory the caller owns or acts for (or any, for `super_user`), with a candidate not
+    `applied` and not judged `refines` or `unrelated`, carries a fixed `candidatesNote` (`CANDIDATES_NOTE`): keep one
+    memory per fact, by `supersede` when this memory already replaces one and its scopes include the other's, or by
+    one merged `remember` with `supersedes: [this id, its id]` only when the two have the same scopes, since merged
+    text under wider scopes would publish the narrower memory's content. It never advises a withdrawal, because revise
+    and retry results carry it too. The note reads the write's own result, so a flag the asynchronous model check sets
+    once the write has committed is not seen, and the note still comes. REST `PUT` responses carry no note.
   - `revise` — revise an existing memory (`PUT` with required `revision` mapped to `If-Match: "<revision>"`).
   - `recall` — hybrid search (`q`, `tags`/`tag`, `scopes`/`scope`, `limit`, `includeSuperseded`,
     `includeExpired`, `flagged`, and optional `watch: true` to watch every returned id).
   - `get` — fetch a single memory by `id` (`{ memory }`, or 404 if missing/unreadable).
-  - `withdraw` — withdraw an owned memory (`DELETE` with required `revision` and optional `reason`).
+  - `withdraw` — withdraw a memory the caller owns, acts for or curates (`DELETE` with required `revision` and
+    optional `reason`, required of a curator).
   - `pin` / `unpin` — pin or unpin a memory for session bootstrap.
-  - `confirm` — clear `needsReview` on an owned memory and record `confirmed` (optional `revision` mapped
-    to `If-Match`).
+  - `confirm` — clear `needsReview` on a memory the caller owns, acts for or curates, and record `confirmed`
+    (optional `revision` mapped to `If-Match`, required of a curator, who clears only a flag shown to it).
+  - `supersede` — the link (`POST /Memory/<id>/supersedes`): `id`, required `revision` mapped to `If-Match`,
+    `ids` and optional `revisions`, under the same rules.
   - `confirm-scope` — a customer reviewer's confirm-scope (optional `revision` mapped to `If-Match`).
   - `watch` — watch `1..100` readable memory ids (`{ ids, ttlSeconds? }` → `{ watched, expiresAt }`).
 - **`static mcpResources`**: `uriTemplate: 'memory:///{id}'` (`mimeType: 'application/json'`,
@@ -691,7 +721,7 @@ as REST:
   `undefined` when missing/unreadable, which Harper's MCP layer surfaces as a JSON-RPC read error).
 - Tool and resource handlers are bound on `MemoryMcpResource.prototype` under `mcp*` method names
   (`mcpRemember`, `mcpRevise`, `mcpRecall`, `mcpGet`, `mcpWithdraw`, `mcpPin`, `mcpUnpin`, `mcpConfirm`,
-  `mcpConfirmScope`, `mcpWatch`, `mcpReadMemory`), while every HTTP route class stays `hidden = true`, so neither Harper's
+  `mcpConfirmScope`, `mcpSupersede`, `mcpWatch`, `mcpReadMemory`), while every HTTP route class stays `hidden = true`, so neither Harper's
   MCP discovery nor OpenAPI export auto-generates generic REST verb tools or unguarded `harper+rest://`
   templates alongside the explicit surface.
 

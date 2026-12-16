@@ -38,6 +38,14 @@ resource calls `server.operation` with authorization off, after its own checks.
   principal's own role; one of another role (an `eng` person's `eng-public` machine) is a standalone user, tied to the
   person only by its `ProvisionedUser` row. `provision-user.sh --acts-for` refuses a pair whose roles differ in
   customer clearance (`clearance`). A later admin role change is outside both; README says how to handle it.
+- **A curator never delegates.** A curator acting for a person would add that person's private memories and revise
+  rights to a fleet credential, and a user acting for the curator would own every replacement the curator wrote. So
+  `provision-user.sh` refuses `--acts-for` with a `curator` on either side (`NO_DELEGATION`), and refuses to create or
+  rotate a curator that an `actsFor` row names on either side, and to create one over a leftover `user:<name>` row
+  with grants. A `--rotate` to `curator` must find the user already a curator: a rotate never turns an account that
+  owns memories under another role into the curator, and self-serve addDelegate never acts for a curator (not an
+  assignable role). A name that already owns memories is the admin's to avoid (README): the script does not search
+  `Memory`.
 - **The threat is the caller, not the admin.** The checks above assume the provisioner credential may be
   compromised or Dispatch buggy: whatever it sends, no role but `eng`/`eng-public` is assigned, no user the flow
   did not create is touched, no password for another role is obtained, and concurrent requests make neither two

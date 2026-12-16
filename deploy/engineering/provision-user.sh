@@ -6,7 +6,7 @@
 # Usage:
 #   AGENT_MEMORY_DEPLOY_HOST=<ssh host> AGENT_MEMORY_CONTAINER_MATCH=<container name substring> \
 #   AGENT_MEMORY_URL=<cluster base URL> provision-user.sh <username> <role> <target> [--rotate] [--acts-for <user>]
-#     role    eng | eng-public | eng-agents | dispatch-worker | provisioner
+#     role    eng | eng-public | eng-agents | dispatch-worker | provisioner | curator
 #     target  local            -> ~/.config/agent-memory/env on this machine
 #             ssh:<user@host>  -> ~/.config/agent-memory/env on that machine
 #             file:<path>      -> that file on this machine, replaced whole with mode 0600 (for a credential that
@@ -15,7 +15,7 @@
 #     --acts-for  upsert actsFor onto the user's ScopeGrant row "user:<username>", so this agent user acts for
 #                 that user (DESIGN.md Identity › Delegation). The upsert keeps any read/write the row has. That user
 #                 must exist and hold the same customer clearance (eng and eng-agents are cleared; eng-public,
-#                 dispatch-worker and provisioner are not).
+#                 dispatch-worker and provisioner are not). A curator never acts for anyone, and nobody acts for it.
 #   The cluster is never defaulted (this repo is public). AGENT_MEMORY_URL is the base URL written into the
 #   credentials file, so it is only needed when target is not none.
 set -euo pipefail
@@ -28,7 +28,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
-case "$ROLE" in eng|eng-public|eng-agents|dispatch-worker|provisioner) ;; *) echo "unknown role $ROLE" >&2; exit 2;; esac
+case "$ROLE" in eng|eng-public|eng-agents|dispatch-worker|provisioner|curator) ;; *) echo "unknown role $ROLE" >&2; exit 2;; esac
+NO_DELEGATION="a curator user never takes part in delegation: actsFor would add owner rights to its curate grant"
+[ -z "$ACTS_FOR" ] || [ "$ROLE" != curator ] || { echo "$NO_DELEGATION" >&2; exit 2; }
 [[ "$USERNAME" =~ ^[A-Za-z0-9._@-]{1,122}$ ]] || { echo "invalid username" >&2; exit 2; }
 case "$TARGET" in local|none|ssh:?*|file:?*) ;; *) echo "unknown target $TARGET" >&2; exit 2;; esac
 [ -z "$ACTS_FOR" ] || [[ "$ACTS_FOR" =~ ^[A-Za-z0-9._@-]{1,122}$ && "$ACTS_FOR" != "$USERNAME" ]] || { echo "invalid --acts-for" >&2; exit 2; }
@@ -72,10 +74,35 @@ if [ -n "$ACTS_FOR" ]; then
   PRINCIPAL_ROLE="$(printf '%s' "$USERS" | NAME="$ACTS_FOR" node -e '
 const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===process.env.NAME); process.stdout.write(u ? String(u.role?.role ?? "") : "-");')"
   [ "$PRINCIPAL_ROLE" != - ] || { echo "--acts-for user $ACTS_FOR does not exist" >&2; exit 1; }
+  [ "$PRINCIPAL_ROLE" != curator ] || { echo "$NO_DELEGATION" >&2; exit 1; }
   if [ "$(clearance "$ROLE")" != "$(clearance "$PRINCIPAL_ROLE")" ]; then
     echo "a $ROLE user cannot act for a ${PRINCIPAL_ROLE:-roleless} user: a delegation group never mixes customer clearance (leave --acts-for off for a standalone user)" >&2
     exit 1
   fi
+fi
+
+# A user row left from an earlier role (a --rotate, or a leftover row) can carry a delegation on either side, and an
+# account promoted by a rotate would keep owning what it wrote under its old role.
+if [ "$ROLE" = curator ]; then
+  if [ "$MODE" = --rotate ]; then
+    CURRENT_ROLE="$(printf '%s' '{"operation":"list_users"}' | operation | NAME="$USERNAME" node -e '
+const u=JSON.parse(require("fs").readFileSync(0,"utf8")).find((x)=>x.username===process.env.NAME); process.stdout.write(u ? String(u.role?.role ?? "") : "-");')"
+    [ "$CURRENT_ROLE" = curator ] || {
+      echo "--rotate keeps a curator a curator; $USERNAME is ${CURRENT_ROLE/#-/not a user}: create a new user for the curator" >&2; exit 1; }
+  fi
+  GRANTS="$(printf '%s' '{"operation":"search_by_value","database":"memory","table":"ScopeGrant","search_attribute":"id","search_value":"*","get_attributes":["id","actsFor","read","write","curate"]}' | operation)"
+  printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
+const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
+const delegating=(r)=>typeof r?.id==="string" && r.id.startsWith("user:") && r.actsFor!=null && (r.id==="user:"+name || r.actsFor===name);
+process.exit(rows.some(delegating) ? 1 : 0);' || {
+    if [ "$MODE" = --rotate ]; then FIX="remove that actsFor first"; else FIX="pick a name never used before"; fi
+    echo "$NO_DELEGATION; $USERNAME acts for someone or someone acts for it: $FIX" >&2; exit 1; }
+  # A new curator holds only role:curator: a leftover user row would add its grants to the fleet credential.
+  [ "$MODE" = --rotate ] || printf '%s' "$GRANTS" | NAME="$USERNAME" node -e '
+const name=process.env.NAME; const rows=JSON.parse(require("fs").readFileSync(0,"utf8"));
+const row=rows.find((r)=>r?.id==="user:"+name); const empty=(v)=>v==null || (Array.isArray(v) && v.length===0);
+process.exit(row && !(empty(row.read) && empty(row.write) && empty(row.curate)) ? 1 : 0);' || {
+    echo "a leftover ScopeGrant row user:$USERNAME carries grants: pick a name never used before" >&2; exit 1; }
 fi
 
 printf '%s' "$BODY" | operation >/dev/null

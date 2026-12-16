@@ -1,7 +1,7 @@
 # Engineering deployment
 
-Harper engineering's shared agent memory runs as `agent-memory-app` on a two-node Fabric cluster. Both nodes sit
-on GPU Fabric hosts, so host-manager injects the host's local vLLM as `models.embedding.default`
+Harper engineering's shared agent memory runs as `agent-memory-app` on a four-node Fabric cluster. All four nodes
+sit on GPU Fabric hosts, so host-manager injects the host's local vLLM as `models.embedding.default`
 (nomic-embed-text-v1.5) and `models.generative.default`.
 
 ## Deploying
@@ -32,18 +32,32 @@ would otherwise be treated as `super_user`).
 
 Roles and their `ScopeGrant` rows:
 
-| Role              | Who                                                                | Read                   | Write                  |
-| ----------------- | ------------------------------------------------------------------ | ---------------------- | ---------------------- |
-| `eng`             | engineers                                                          | `global`, `customer:*` | `global`, `customer:*` |
-| `eng-public`      | agents on individual AI plans; public-only, no `customer:*` access | `global`               | `global`               |
-| `eng-agents`      | interactive agents                                                 | `global`, `customer:*` | `global`, `customer:*` |
-| `dispatch-worker` | fleet workers (separate users)                                     | `global`               | `global`               |
-| `provisioner`     | Dispatch, issuing engineers' credentials (one user)                | none                   | none                   |
+| Role              | Who                                                                | Read                   | Write                  | Curate   |
+| ----------------- | ------------------------------------------------------------------ | ---------------------- | ---------------------- | -------- |
+| `eng`             | engineers                                                          | `global`, `customer:*` | `global`, `customer:*` | none     |
+| `eng-public`      | agents on individual AI plans; public-only, no `customer:*` access | `global`               | `global`               | none     |
+| `eng-agents`      | interactive agents                                                 | `global`, `customer:*` | `global`, `customer:*` | none     |
+| `dispatch-worker` | fleet workers (separate users)                                     | `global`               | `global`               | none     |
+| `curator`         | the weekly fleet curator job (one user)                            | `global`               | `global`               | `global` |
+| `provisioner`     | Dispatch, issuing engineers' credentials (one user)                | none                   | none                   | none     |
 
 Every user also reads and writes its own `user:<self>` (and a delegate its principal's). `eng-public` sees what
 `dispatch-worker` sees: never a `customer:*` memory, and no `global` memory flagged as possible customer detail.
-Customer detail that the content check did not flag, or that predates it, is visible in `global` to every reader,
-`eng-public` included. The `provisioner` has no `ScopeGrant` row.
+So does the `curator`. Customer detail that the content check did not flag, or that predates it, is visible in
+`global` to every reader, `eng-public` included. The `provisioner` has no `ScopeGrant` row.
+
+The `curator` may withdraw, confirm, link and list candidates for any memory whose only label is `global`, whoever
+owns it, including the memories imported for people who have left (DESIGN.md Scopes and grants). It cannot revise one,
+and gets 403 on a memory that also carries another label (`customer:`, `team:`, `user:`). Its withdrawals cannot be
+undone, so the job prefers a merged replacement (`remember` with `supersedes`, undone by withdrawing the replacement),
+or `supersede` when an existing memory already says everything, and withdraws only a memory that is wrong, or obsolete
+with nothing to replace it. It sends the revision it reviewed on every change, and a reason on every withdrawal.
+Create it with `provision-user.sh <curator user> curator file:./curator.env`, never with `--acts-for` (the script
+refuses, and refuses to create or rotate a curator that some `actsFor` row still names on either side, or over a
+leftover `user:<name>` row with grants; `--rotate` with `curator` only rotates an existing curator, never promotes
+another account). Give it a name never used before: a reused name would own whatever its former user wrote, customer
+memories included. Stop it by deactivating the user or removing `curate` from `role:curator`; either takes effect on
+the next request.
 
 An engineer's agent users act for the engineer's own user through `actsFor` on the agent user's own `ScopeGrant`
 row (`{ "id": "user:<agent user>", "actsFor": "<engineer user>" }`), so they can correct the engineer's memories and
@@ -113,13 +127,14 @@ action only for that email or one of its `<email>.<machine>` names: the resource
 ### Setup (admin, once, after the deploy)
 
 1. Deploy this app (it ships `schema.graphql`, the `ProvisionedUser` table). Then, as `super_user` through the
-   operations API, run each operation in [`roles.json`](roles.json): the `eng-public` and `provisioner` roles and
-   `eng-public`'s `ScopeGrant` row. Roles replicate, so one node is enough.
+   operations API, run each operation in [`roles.json`](roles.json): the `eng-public`, `provisioner` and `curator`
+   roles and their `ScopeGrant` rows. Roles replicate, so one node is enough. Deploy the plugin version that knows
+   `curate` before upserting the `curator` row: an older node ignores the field.
 2. Create the provisioner user, with the credential written to a local file instead of a machine's env file:
    `provision-user.sh dispatch-provisioner provisioner file:./provisioner.env`.
 3. Give Dispatch the file's `AGENT_MEMORY_URL` and `AGENT_MEMORY_TOKEN` as secrets, then delete the file. Rotate the
    same way with `--rotate`.
-4. Check on both nodes: a test create, a rotate (the old password gets 401 on both), and an `eng-public` user that
+4. Check on every node: a test create, a rotate (the old password gets 401 on each), and an `eng-public` user that
    cannot read a `customer:` memory.
 
 To stop self-serve, deactivate the provisioner (`alter_user` with `active: false`): every call then answers 401, and
@@ -139,8 +154,8 @@ plugin embeds the first 4,000 characters (`limits.embeddingFallbackChars`, the p
 pre-truncation bound) and logs one warning per worker thread naming the model. After `truncation` appears, the
 plugin picks it up within 5 minutes, without a restart. For vLLM to cut:
 
-1. Both nodes run Harper 5.4 or later (5.3 ignores `truncate`).
-2. Both nodes' root config shows `truncation: 'vllm'` on `models.embedding.default`, and the host's vLLM is 0.18
+1. Every node runs Harper 5.4 or later (5.3 ignores `truncate`).
+2. Every node's root config shows `truncation: 'vllm'` on `models.embedding.default`, and the host's vLLM is 0.18
    or later (`hm.vllmVersion`; host-manager defaults to 0.21). Older vLLM ignores `truncation_side: 'right'` and
    can keep the end of a long input instead of its start and prefix.
 

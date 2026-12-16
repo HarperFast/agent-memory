@@ -69,6 +69,6 @@ node "<plugin root>/bin/diagnostics.mjs" --tail 20  # plus the last 20 lines; --
 
 ## Memory Routing
 
-- **Send to `agent-memory` (MCP tools: `remember`, `revise`, `recall`, `get`, `withdraw`, `pin`, `unpin`, `confirm`, `watch`)**: team-relevant findings, architectural decisions, domain invariants, and shared engineering lessons.
+- **Send to `agent-memory` (MCP tools: `remember`, `revise`, `recall`, `get`, `withdraw`, `supersede`, `pin`, `unpin`, `confirm`, `watch`)**: team-relevant findings, architectural decisions, domain invariants, and shared engineering lessons.
 - **Keep in Claude's native file memory (`~/.claude/projects/.../memory/`)**: machine-specific file paths, local worktree/harness state, and personal workflow preferences.
 - **Single-home rule**: never write the same fact to both stores.

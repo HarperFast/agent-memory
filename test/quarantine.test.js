@@ -14,7 +14,7 @@ import {
 	withdrawMemory,
 } from '../dist/lifecycle.js';
 import { checkedText, matchCustomerContent, parseContentCheck } from '../dist/patterns.js';
-import { MemoryEventsResource, MemoryItemResource, MemoryResource } from '../dist/resource.js';
+import { MemoryEventsResource, MemoryItemResource, MemoryMcpResource, MemoryResource } from '../dist/resource.js';
 import { searchMemories } from '../dist/search.js';
 import { createPrincipal } from '../dist/scopes.js';
 import { applySettings, parseSettings } from '../dist/settings.js';
@@ -388,6 +388,50 @@ describe('review', () => {
 		assert.equal(row.lastEditor.principalId, 'dave');
 		assert.equal(row.contentFlag, null);
 		await rejection(putMemory(id, { scopes: ['customer:quintessa'] }, dave, ifMatch(2)), 403, 'not_memory_owner');
+	});
+
+	it('gives candidatesNote neither to a reviewer rescoping through MCP nor on a quarantined write', async () => {
+		configure();
+		applySettings(parseSettings({ mcp: true, customerContentCheck: { patterns: { namesFile, hosts: HOSTS } } }));
+		await databases.memory.ScopeGrant.put({ id: 'user:fleet', read: ['global'], write: ['global'] });
+		await databases.memory.ScopeGrant.put({
+			id: 'user:dave',
+			read: ['customer:*', 'global'],
+			write: ['customer:*', 'global'],
+		});
+		const text = 'Zorblax nightly compaction holds the write lock for ninety seconds.';
+		await putMemory(
+			idFor('rv-existing'),
+			{ title: 'Compaction', content: text, scopes: ['customer:zorblax'] },
+			dave,
+			context,
+		);
+		const id = idFor('rv-flagged');
+		await putMemory(id, shared(text), fleet, context);
+		const resource = new MemoryMcpResource();
+		const rescoped = await resource.mcpRevise(
+			{ id, revision: 1, scopes: ['customer:zorblax'] },
+			{ user: { username: 'dave' } },
+		);
+		assert.ok(
+			rescoped.candidates.some((candidate) => candidate.id === idFor('rv-existing')),
+			JSON.stringify(rescoped),
+		);
+		assert.equal(rescoped.candidatesNote, undefined);
+
+		const clean = 'Nightly compaction holds the write lock for ninety seconds on the primary.';
+		await putMemory(idFor('rv-clean'), shared(clean), fleet, context);
+		const flagged = await resource.mcpRemember(
+			{ title: 'Compaction', content: `Zorblax ${clean}`, scopes: ['global'] },
+			{ user: { username: 'fleet' } },
+		);
+		assert.ok(flagged.contentFlag, JSON.stringify(flagged));
+		assert.ok(
+			flagged.candidates.some((candidate) => candidate.id === idFor('rv-clean')),
+			JSON.stringify(flagged),
+		);
+		assert.equal(flagged.candidatesNote, undefined);
+		assert.ok(flagged.quarantineNote);
 	});
 
 	it("leaves the owner's review flag for the owner", async () => {

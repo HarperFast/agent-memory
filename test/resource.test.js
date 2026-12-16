@@ -52,7 +52,19 @@ describe('MEMORY_RESOURCES static surface', () => {
 		assert.equal(MemoryMcpResource.hidden, false);
 		assert.deepEqual(
 			MemoryMcpResource.mcpTools.map((t) => t.name),
-			['remember', 'revise', 'recall', 'get', 'withdraw', 'pin', 'unpin', 'confirm', 'confirm-scope', 'watch'],
+			[
+				'remember',
+				'revise',
+				'recall',
+				'get',
+				'withdraw',
+				'pin',
+				'unpin',
+				'confirm',
+				'confirm-scope',
+				'supersede',
+				'watch',
+			],
 		);
 		assert.deepEqual(
 			MemoryMcpResource.mcpResources.map((r) => [r.name, r.uriTemplate, r.method, 'read' in r]),

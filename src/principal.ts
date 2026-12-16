@@ -48,14 +48,20 @@ async function resolveHarperUser(context: any): Promise<PrincipalResolution | un
 	]);
 	// A role is shared by many people's agents, so it can never name the one principal they act for.
 	if (roleGrant?.actsFor != null) warnRejected(roleGrant.actsFor, 'roleActsFor');
-	return {
-		id: user.username,
-		grants: {
-			read: [...(roleGrant?.read ?? []), ...(userGrant?.read ?? [])],
-			write: [...(roleGrant?.write ?? []), ...(userGrant?.write ?? [])],
-		},
-		actsFor: userGrant?.actsFor,
+	const grants: GrantPatterns = {
+		read: [...(roleGrant?.read ?? []), ...(userGrant?.read ?? [])],
+		write: [...(roleGrant?.write ?? []), ...(userGrant?.write ?? [])],
 	};
+	if (roleGrant?.curate != null || userGrant?.curate != null) {
+		grants.curate = [...patternsOf(roleGrant?.curate), ...patternsOf(userGrant?.curate)];
+	}
+	return { id: user.username, grants, actsFor: userGrant?.actsFor };
+}
+
+function patternsOf(value: unknown): readonly unknown[] {
+	if (Array.isArray(value)) return value;
+	if (value !== undefined && value !== null) warnRejected(value, 'pattern');
+	return [];
 }
 
 // Grants are compiled on every request; warn once per value rather than once per request.
@@ -68,8 +74,14 @@ const WARNINGS = {
 	roleActsFor: 'ignoring actsFor on a role ScopeGrant row (only user rows delegate)',
 };
 
+function describeRejected(value: unknown): string {
+	if (typeof value === 'string') return JSON.stringify(value.length > 200 ? `${value.slice(0, 200)}…` : value);
+	if (value === null || typeof value === 'number' || typeof value === 'boolean') return String(value);
+	return `<${Array.isArray(value) ? 'array' : typeof value}>`;
+}
+
 function warnRejected(value: unknown, kind: keyof typeof WARNINGS): void {
-	const text = JSON.stringify(value);
+	const text = describeRejected(value);
 	const key = `${kind}:${text}`;
 	if (warnedValues.has(key) || warnedValues.size >= MAX_WARNED_VALUES) return;
 	warnedValues.add(key);

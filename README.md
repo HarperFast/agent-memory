@@ -99,6 +99,13 @@ Requires Harper 5.3.1 or later within 5.x, on RocksDB (the default).
    `null` to revoke it on the next request. `actsFor` on a `role:` row grants nothing. Change a user's grants with
    `upsert` too: a whole-row `put` that leaves out `actsFor` clears it.
 
+   To let someone keep shared memories accurate whoever owns them, add `curate` patterns to a role or user row:
+   `{ "id": "role:curator", "read": ["global"], "write": ["global"], "curate": ["global"] }`. That principal may
+   withdraw (with a `reason`), confirm, link and list candidates for any memory it can read whose every label the
+   patterns cover, sending `If-Match` with the revision it reviewed (and, to link, `revisions` for every id). It
+   never revises another principal's memory, and a memory with a `user:` label is never curatable. Withdrawals
+   cannot be undone, so a curator prefers a merged replacement and withdraws only what is wrong or obsolete.
+
 3. Use it as any Harper user:
 
    ```sh
@@ -343,8 +350,11 @@ roll back), follow [docs/onboarding.md](docs/onboarding.md); its scripts are in
 The bundled `memory-routing` skill enforces a single-home rule:
 
 - **Route to `agent-memory` (MCP tools)**: team-relevant findings, architectural decisions, domain
-  invariants, and cross-session lessons (`remember`, `revise`, `recall`, `get`, `withdraw`, `pin`,
-  `unpin`, `confirm`, `confirm-scope`, `watch`).
+  invariants, and cross-session lessons (`remember`, `revise`, `recall`, `get`, `withdraw`, `supersede`,
+  `pin`, `unpin`, `confirm`, `confirm-scope`, `watch`), recorded at the end of a task or as soon as a hard-won
+  finding lands, after a `recall` so a near-duplicate is superseded rather than added.
+- **Customer detail** goes under `customer:<org>`, never `global`; a reusable lesson gets a sanitized `global`
+  memory citing it.
 - **Keep in Claude's native file memory (`~/.claude/projects/.../memory/`)**: machine-specific paths,
   local worktree/harness state, and personal workflow preferences.
 - **Never duplicate**: never write the same fact to both stores.

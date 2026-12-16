@@ -20,6 +20,7 @@ const WILDCARD_PATTERN = /^([^\s:*]+):\*$/;
 export interface GrantPatterns {
 	read?: readonly unknown[];
 	write?: readonly unknown[];
+	curate?: readonly unknown[];
 }
 
 export interface PrincipalInput {
@@ -95,14 +96,16 @@ export function requirePrincipalId(id: unknown): string {
  * neither counts toward MAX_GRANT_PATTERNS. A pattern that is neither an exact label nor `<namespace>:*` is
  * reported in `rejected` and grants nothing; patterns past MAX_GRANT_PATTERNS too. So is any pattern in the
  * `user` namespace: `user:<id>` means the owner and its delegates only, and a grant such as `user:*` would quietly
- * open every private memory. Reading everything is what super_user is for.
+ * open every private memory. Reading everything is what super_user is for. Without `principalId` (the curate
+ * grant) there are no implicit labels, so the matcher covers no `user:` label at all.
  */
 export function compileMatcher(
 	patterns: readonly unknown[] | undefined,
-	principalId: string,
+	principalId?: string,
 	actsFor?: string | null,
 ): { matcher: ScopeMatcher; rejected: unknown[] } {
-	const exact = new Set<string>([userScope(principalId)]);
+	const exact = new Set<string>();
+	if (principalId !== undefined) exact.add(userScope(principalId));
 	if (actsFor) exact.add(userScope(actsFor));
 	const implicit = exact.size;
 	const namespaces = new Set<string>();
@@ -143,8 +146,24 @@ interface CompiledList {
 	readonly [MATCHER]?: ScopeMatcher;
 }
 
+interface PrincipalMatchers {
+	readonly read: ScopeMatcher;
+	readonly write: ScopeMatcher;
+	readonly curate: ScopeMatcher;
+}
+
 interface CompiledPrincipal {
-	readonly [MATCHERS]?: { readonly read: ScopeMatcher; readonly write: ScopeMatcher };
+	readonly [MATCHERS]?: PrincipalMatchers;
+}
+
+const NO_LABELS: ScopeMatcher = Object.freeze({ exact: new Set<string>(), namespaces: new Set<string>() });
+const NO_CURATE = Object.freeze({ matcher: NO_LABELS, rejected: Object.freeze([]) as readonly unknown[] });
+
+function compileCurate(patterns: unknown): { matcher: ScopeMatcher; rejected: readonly unknown[] } {
+	if (patterns === undefined || patterns === null) return NO_CURATE;
+	if (!Array.isArray(patterns)) return { matcher: NO_LABELS, rejected: [patterns] };
+	if (patterns.length === 0) return NO_CURATE;
+	return compileMatcher(patterns);
 }
 
 function patternList(matcher: ScopeMatcher): readonly string[] {
@@ -157,7 +176,7 @@ export function compiledHere(principal: unknown): boolean {
 	return typeof principal === 'object' && principal !== null && Object.hasOwn(principal, MATCHERS);
 }
 
-function matchersOf(principal: Principal): { readonly read: ScopeMatcher; readonly write: ScopeMatcher } {
+function matchersOf(principal: Principal): PrincipalMatchers {
 	if (!Object.hasOwn(principal, MATCHERS)) throw new TypeError('Expected a principal returned by resolvePrincipal');
 	return (principal as CompiledPrincipal)[MATCHERS]!;
 }
@@ -182,7 +201,12 @@ export function createPrincipal(
 	}
 	const read = compileMatcher(input.grants?.read, id, actsFor);
 	const write = compileMatcher(input.grants?.write, id, actsFor);
-	if (onRejected) for (const pattern of [...read.rejected, ...write.rejected]) onRejected(pattern, 'pattern');
+	const curate = compileCurate(input.grants?.curate);
+	if (onRejected) {
+		for (const pattern of read.rejected) onRejected(pattern, 'pattern');
+		for (const pattern of write.rejected) onRejected(pattern, 'pattern');
+		for (const pattern of curate.rejected) onRejected(pattern, 'pattern');
+	}
 	const principal = {
 		id,
 		superUser: input.superUser === true,
@@ -191,7 +215,9 @@ export function createPrincipal(
 		read: patternList(read.matcher),
 		write: patternList(write.matcher),
 	};
-	Object.defineProperty(principal, MATCHERS, { value: { read: read.matcher, write: write.matcher } });
+	Object.defineProperty(principal, MATCHERS, {
+		value: { read: read.matcher, write: write.matcher, curate: curate.matcher },
+	});
 	return Object.freeze(principal);
 }
 
@@ -231,6 +257,22 @@ export function canRead(record: ScopedRecord, principal: Principal): boolean {
 	if (record.status === 'withdrawn') return false;
 	if (record.contentFlag && !readsCustomerContent(principal)) return false;
 	return canReadLabels(principal, record.scopes);
+}
+
+/**
+ * The curate grant: a readable memory whose every label a curate pattern covers. No implicit labels and no `user:`
+ * patterns, so a memory with any `user:` label is never curatable.
+ */
+export function curates(record: ScopedRecord, principal: Principal): boolean {
+	const { curate } = matchersOf(principal);
+	if (curate === NO_LABELS) return false;
+	const scopes = record.scopes;
+	return (
+		Array.isArray(scopes) &&
+		scopes.length > 0 &&
+		scopes.every((label) => typeof label === 'string' && covers(curate, label)) &&
+		canRead(record, principal)
+	);
 }
 
 /** A delegate reads only through labels, so delegation never opens a memory its own grants do not. */

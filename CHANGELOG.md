@@ -15,6 +15,18 @@ agent-memory@agent-memory` brings an install to the current `main`. A unit test 
 
 ### Added
 
+- A `curate` grant: `ScopeGrant` rows may list `curate` patterns, and a principal holding them may withdraw (with a
+  reason), confirm, link and list candidates for a memory it does not own when every label of that memory matches one,
+  naming the revision it reviewed. It never revises, never reaches a `user:` memory, and is refused a withdrawal that
+  would restore or re-point a memory outside its patterns ([DESIGN.md](DESIGN.md#scopes-and-grants)). The engineering
+  deployment gains a `curator` role (read, write and curate `global` only) for a weekly fleet job.
+- MCP `supersede` tool: the existing link (`POST /Memory/<id>/supersedes`) under the same rules, so an agent can mark
+  an existing memory as replaced by another existing one without writing a third copy.
+- MCP `remember` and `revise` results carry a `candidatesNote` on an active, unflagged memory the caller owns when a
+  returned candidate was neither applied nor judged `refines` or `unrelated`, telling the writer how to keep one
+  memory per fact; the `remember` description asks writers to recall first. The Claude Code plugin's memory-routing
+  skill now says when to write (end of a task, a hard-won finding) and where customer detail goes (`customer:<org>`,
+  with a sanitized `global` lesson citing it).
 - Engineering deployment: self-serve provisioning. Dispatch, signed in as a `provisioner` user, creates engineers'
   users, per-machine delegates and new passwords through a `Provision` resource, so onboarding no longer needs an
   admin. New role `eng-public` (reads and writes only `global`) for agents on individual AI plans. A machine user of
@@ -23,6 +35,11 @@ agent-memory@agent-memory` brings an install to the current `main`. A unit test 
 - Onboarding: [docs/onboarding.md](docs/onboarding.md) and `scripts/onboarding/` take an engineer from a provisioned
   user to a verified install in each Claude profile (`install-claude-profile.sh`) and Codex (`install-codex.sh`),
   checked with `hook-test.sh`, plus update, rollback and uninstall steps.
+
+### Changed
+
+- Engineering deployment README: the cluster is now described as four nodes, all on GPU Fabric hosts (no hosts named
+  in the repo), and its setup and embedding-truncation checks run on every node.
 
 ## [0.2.0] - 2026-11-19
 

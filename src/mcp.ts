@@ -8,14 +8,16 @@ import {
 	EVIDENCE_KINDS,
 	getMemory,
 	isMemoryId,
+	linkSupersedes,
 	pinMemory,
 	putMemory,
 	rejectUnknownFields,
+	SUPERSEDES_MAX_ITEMS,
 	unpinMemory,
 	withdrawMemory,
 } from './lifecycle.ts';
 import { resolvePrincipal } from './principal.ts';
-import { isScopeLabel, type Principal } from './scopes.ts';
+import { actsAsOwner, isScopeLabel, type Principal, type ScopedRecord } from './scopes.ts';
 import { searchMemories, type SearchParams } from './search.ts';
 
 const REMEMBER_FIELDS = [
@@ -61,20 +63,47 @@ const SEARCH_DEFAULT_LIMIT = 10;
 const QUERY_MAX_CHARS = 1000;
 const QUARANTINE_NOTE =
 	'This memory is quarantined from readers without customer clearance while its customer-content flag remains set.';
+// Fixed text: the candidates are other principals' data, so none of their content is echoed here.
+const CANDIDATES_NOTE = [
+	'Similar memories already exist (candidates). Check each with get, and keep one memory per fact.',
+	'If this memory replaces one and already says everything worth keeping, and its scopes include all of the',
+	"other's, call supersede with this id, its revision and ids: [that id]. If the two need merging and have the same",
+	'scopes, call remember once with the merged text, those scopes and supersedes: [this id, that id]. Never add',
+	'scopes to make either fit. If both stay true, or their scopes rule both out, leave them.',
+].join(' ');
 
-function writeResult(result: {
+function needsAction(candidate: { applied?: boolean; verdict?: string }): boolean {
+	return candidate.applied !== true && (candidate.verdict === undefined || candidate.verdict === 'supersedes');
+}
+
+// The note's steps (supersede this id, merge it) are the owner's: a customer reviewer's rescope gets candidates only.
+// A quarantined memory never replaces another: uncleared readers would lose the fact.
+function wantsCandidatesNote(result: WriteOutcome, principal: Principal): boolean {
+	const { memory, candidates } = result;
+	return (
+		memory.status === 'active' &&
+		memory.contentFlag == null &&
+		(principal.superUser || actsAsOwner(memory as ScopedRecord, principal)) &&
+		candidates.some(needsAction)
+	);
+}
+
+interface WriteOutcome {
 	id: string;
 	revision: number;
 	created: boolean;
-	candidates: unknown[];
+	candidates: Array<{ applied?: boolean; verdict?: string }>;
 	memory: Record<string, unknown>;
-}) {
+}
+
+function writeResult(result: WriteOutcome, principal: Principal) {
 	const { id, revision, created, candidates, memory } = result;
 	return {
 		id,
 		revision,
 		created,
 		candidates,
+		...(wantsCandidatesNote(result, principal) ? { candidatesNote: CANDIDATES_NOTE } : {}),
 		scopes: memory.scopes,
 		status: memory.status,
 		contentFlag: memory.contentFlag,
@@ -98,7 +127,8 @@ export const MEMORY_MCP_TOOLS = [
 	{
 		name: 'remember',
 		method: 'mcpRemember',
-		description: 'Create a memory (or idempotently retry an identical create).',
+		description:
+			'Create a memory (or idempotently retry an identical create). Recall the topic first: if a memory already says this, revise it when it is yours, or replace it by passing supersedes: [its id] with all of its scopes. When the result carries a candidatesNote, follow it rather than leaving a near-duplicate.',
 		inputSchema: {
 			type: 'object',
 			additionalProperties: false,
@@ -182,7 +212,8 @@ export const MEMORY_MCP_TOOLS = [
 	{
 		name: 'withdraw',
 		method: 'mcpWithdraw',
-		description: 'Withdraw an owned memory as a tombstone at a specific revision.',
+		description:
+			'Withdraw a memory as a tombstone at a specific revision: one you own or act for, or, with a curate grant, one whose every scope it covers (reason required). A withdrawal cannot be undone; when a memory is outdated rather than wrong, replace it with supersedes instead.',
 		inputSchema: {
 			type: 'object',
 			additionalProperties: false,
@@ -223,7 +254,8 @@ export const MEMORY_MCP_TOOLS = [
 	{
 		name: 'confirm',
 		method: 'mcpConfirm',
-		description: 'Confirm an owned memory after reviewing its flagged evidence.',
+		description:
+			'Confirm a memory still holds after reviewing its flagged evidence: one you own or act for, or, with a curate grant, one whose every scope it covers (revision required).',
 		inputSchema: {
 			type: 'object',
 			additionalProperties: false,
@@ -246,6 +278,23 @@ export const MEMORY_MCP_TOOLS = [
 			properties: {
 				id: { type: 'string' },
 				revision: { type: 'integer', minimum: 1 },
+			},
+		},
+	},
+	{
+		name: 'supersede',
+		method: 'mcpSupersede',
+		description:
+			'Mark existing memories (ids) as superseded by an existing memory (id) at its revision, without writing a new one. You must own or act for id, or, with a curate grant, cover its every scope, and be able to write all of its scopes; they must include all scopes of each superseded memory. A curator also passes revisions: { <id>: <revision> } for every id. Undone only by withdrawing id.',
+		inputSchema: {
+			type: 'object',
+			additionalProperties: false,
+			required: ['id', 'revision', 'ids'],
+			properties: {
+				id: { type: 'string' },
+				revision: { type: 'integer', minimum: 1 },
+				ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: SUPERSEDES_MAX_ITEMS },
+				revisions: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 } },
 			},
 		},
 	},
@@ -383,7 +432,7 @@ export const MEMORY_MCP_METHODS = {
 			const { id: rawId, ...body } = payload;
 			const id = rawId === undefined || rawId === null ? randomUUID() : rawId;
 			const result = await putMemory(id, body, principal, mcpLifecycleContext(ctx));
-			return writeResult(result);
+			return writeResult(result, principal);
 		});
 	},
 
@@ -402,7 +451,7 @@ export const MEMORY_MCP_METHODS = {
 			}
 			const ifMatch = formatRevision(revision);
 			const result = await putMemory(id, body, principal, mcpLifecycleContext(ctx, ifMatch));
-			return writeResult(result);
+			return writeResult(result, principal);
 		});
 	},
 
@@ -470,6 +519,19 @@ export const MEMORY_MCP_METHODS = {
 			const ifMatch =
 				payload.revision === undefined || payload.revision === null ? undefined : formatRevision(payload.revision);
 			const memory = await confirmScopeMemory(payload.id, {}, principal, mcpLifecycleContext(ctx, ifMatch));
+			return { memory };
+		});
+	},
+
+	mcpSupersede(params: unknown, context: unknown) {
+		return runMcpTool('supersede', context, async (principal, ctx) => {
+			const payload = rejectUnknownFields(params, ['id', 'revision', 'ids', 'revisions'], 'supersede');
+			if (!isMemoryId(payload.id)) throw notFound();
+			const ifMatch =
+				payload.revision === undefined || payload.revision === null ? undefined : formatRevision(payload.revision);
+			const body =
+				payload.revisions === undefined ? { ids: payload.ids } : { ids: payload.ids, revisions: payload.revisions };
+			const memory = await linkSupersedes(payload.id, body, principal, mcpLifecycleContext(ctx, ifMatch));
 			return { memory };
 		});
 	},
